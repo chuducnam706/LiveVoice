@@ -1,0 +1,17 @@
+{
+  "name": "live-voice-translator",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Free real-time Chrome extension that translates live tab audio and speaks natural Vietnamese aloud without subtitles or API keys.",
+  "scripts": {
+    "build": "vite build && node scripts/copy-assets.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^3.5.0"
+  },
+  "devDependencies": {
+    "vite": "^6.3.0"
+  }
+}
