@@ -1,7 +1,85 @@
+export const TRANSLATION_PROVIDERS = {
+  google: {
+    id: 'google',
+    label: 'Google Translate (Miễn phí · không cần key)',
+    engineName: 'Google Translate',
+    requiresKey: false,
+    defaultModel: '',
+    defaultBaseUrl: '',
+    keyPlaceholder: '',
+    modelPlaceholder: '',
+    helpText: 'Dịch nhanh, miễn phí 100%, không cần API key.',
+  },
+  gemini: {
+    id: 'gemini',
+    label: 'Google Gemini AI (Sát nghĩa · nhanh · có Free Tier)',
+    engineName: 'Gemini AI',
+    requiresKey: true,
+    defaultModel: 'gemini-3.5-flash-lite',
+    defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    keyPlaceholder: 'AIza...',
+    modelPlaceholder: 'gemini-3.5-flash-lite',
+    helpText: 'Lấy key miễn phí tại aistudio.google.com/apikey',
+  },
+  groq: {
+    id: 'groq',
+    label: 'Groq AI (Siêu nhanh · có Free Tier)',
+    engineName: 'Groq AI',
+    requiresKey: true,
+    defaultModel: 'llama-3.3-70b-versatile',
+    defaultBaseUrl: 'https://api.groq.com/openai/v1',
+    keyPlaceholder: 'gsk_...',
+    modelPlaceholder: 'llama-3.3-70b-versatile',
+    helpText: 'Lấy key miễn phí tại console.groq.com/keys',
+  },
+  openai: {
+    id: 'openai',
+    label: 'OpenAI (GPT-4.1 Nano / Mini)',
+    engineName: 'OpenAI',
+    requiresKey: true,
+    defaultModel: 'gpt-4.1-nano',
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    keyPlaceholder: 'sk-...',
+    modelPlaceholder: 'gpt-4.1-nano',
+    helpText: 'Lấy key tại platform.openai.com/api-keys',
+  },
+  custom: {
+    id: 'custom',
+    label: 'Custom OpenAI-Compatible (OpenRouter, DeepSeek, Ollama...)',
+    engineName: 'Custom AI',
+    requiresKey: false,
+    defaultModel: 'qwen2.5:7b',
+    defaultBaseUrl: 'http://localhost:11434/v1',
+    keyPlaceholder: 'sk-... (để trống nếu dùng Ollama local)',
+    modelPlaceholder: 'qwen2.5:7b hoặc deepseek-chat',
+    helpText: 'Hỗ trợ OpenRouter, DeepSeek hoặc Ollama/LM Studio chạy trên máy.',
+  },
+};
+
+export const AI_TONES = [
+  { id: 'natural', label: 'Tự nhiên · lồng tiếng (khuyên dùng)' },
+  { id: 'accurate', label: 'Sát nghĩa · kỹ thuật / học thuật' },
+];
+
 export const DEFAULT_SETTINGS = {
   sourceLang: 'en', // 'en' | 'ja' | 'zh' | 'ko' | 'fr' | 'de' | 'es' | 'ru' | 'th' | 'id'
   targetLang: 'vi',
   whisperModel: 'balanced', // 'fast' (Moonshine Tiny / Whisper Tiny) | 'balanced' (Moonshine Base / Whisper Base) | 'accurate' (Whisper Small)
+  translationProvider: 'google', // 'google' | 'gemini' | 'groq' | 'openai' | 'custom'
+  aiApiKeys: {
+    gemini: '',
+    groq: '',
+    openai: '',
+    custom: '',
+  },
+  aiModels: {
+    gemini: TRANSLATION_PROVIDERS.gemini.defaultModel,
+    groq: TRANSLATION_PROVIDERS.groq.defaultModel,
+    openai: TRANSLATION_PROVIDERS.openai.defaultModel,
+    custom: TRANSLATION_PROVIDERS.custom.defaultModel,
+  },
+  aiBaseUrl: TRANSLATION_PROVIDERS.custom.defaultBaseUrl,
+  aiTone: 'natural', // 'natural' | 'accurate'
   ttsEnabled: true,
   ttsProvider: 'auto', // 'auto' (Google TTS -> System Voice) | 'system' (System Voice only)
   ttsRate: 1.3, // 0.8 - 1.8
@@ -97,3 +175,81 @@ export const TARGET_LANGUAGES = [
   { code: 'vi', label: 'Tiếng Việt' },
   { code: 'en', label: 'Tiếng Anh' },
 ];
+
+export const LANGUAGE_NAMES = {
+  vi: 'Tiếng Việt',
+  en: 'English',
+  ja: 'Japanese',
+  zh: 'Chinese',
+  ko: 'Korean',
+  fr: 'French',
+  de: 'German',
+  es: 'Spanish',
+  ru: 'Russian',
+  th: 'Thai',
+  id: 'Indonesian',
+};
+
+/**
+ * Immutably merge user settings with defaults, preserving per-provider AI keys and models.
+ */
+export function mergeSettings(base = DEFAULT_SETTINGS, partial = {}) {
+  const merged = {
+    ...DEFAULT_SETTINGS,
+    ...(base || {}),
+    ...(partial || {}),
+    aiApiKeys: {
+      ...DEFAULT_SETTINGS.aiApiKeys,
+      ...(base?.aiApiKeys || {}),
+      ...(partial?.aiApiKeys || {}),
+    },
+    aiModels: {
+      ...DEFAULT_SETTINGS.aiModels,
+      ...(base?.aiModels || {}),
+      ...(partial?.aiModels || {}),
+    },
+  };
+
+  merged.whisperModel = resolveSttModel(merged.whisperModel, merged.sourceLang).presetKey;
+  if (!TRANSLATION_PROVIDERS[merged.translationProvider]) {
+    merged.translationProvider = DEFAULT_SETTINGS.translationProvider;
+  }
+  if (!AI_TONES.some((tone) => tone.id === merged.aiTone)) {
+    merged.aiTone = DEFAULT_SETTINGS.aiTone;
+  }
+  return merged;
+}
+
+/**
+ * Resolve the active translation provider configuration from user settings.
+ */
+export function resolveTranslationConfig(settings = DEFAULT_SETTINGS) {
+  const normalized = mergeSettings(settings);
+  const provider = normalized.translationProvider;
+  const spec = TRANSLATION_PROVIDERS[provider] || TRANSLATION_PROVIDERS.google;
+  const apiKey = typeof normalized.aiApiKeys[provider] === 'string'
+    ? normalized.aiApiKeys[provider].trim()
+    : '';
+  const customModel = typeof normalized.aiModels[provider] === 'string'
+    ? normalized.aiModels[provider].trim()
+    : '';
+  const model = customModel || spec.defaultModel;
+  const baseUrl = provider === 'custom'
+    ? (normalized.aiBaseUrl || spec.defaultBaseUrl).trim()
+    : spec.defaultBaseUrl;
+  const isAiEnabled = provider !== 'google' &&
+    Boolean(model) &&
+    Boolean(baseUrl) &&
+    (!spec.requiresKey || Boolean(apiKey));
+
+  return {
+    provider,
+    spec,
+    engineName: spec.engineName,
+    apiKey,
+    model,
+    baseUrl,
+    tone: normalized.aiTone,
+    isAiEnabled,
+  };
+}

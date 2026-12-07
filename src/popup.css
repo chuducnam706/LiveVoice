@@ -299,7 +299,8 @@ body {
   color: var(--muted);
 }
 
-select {
+select,
+.text-input {
   width: 100%;
   background: #0f172a;
   color: var(--text);
@@ -308,11 +309,91 @@ select {
   padding: 6px 8px;
   font-size: 12px;
   outline: none;
+}
+
+select {
   cursor: pointer;
 }
 
-select:focus {
+select:focus,
+.text-input:focus {
   border-color: var(--accent);
+}
+
+.input-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.input-row .text-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.icon-btn,
+.secondary-btn {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: rgba(148, 163, 184, 0.12);
+  color: #e2e8f0;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 6px 9px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.icon-btn:hover,
+.secondary-btn:hover {
+  background: rgba(148, 163, 184, 0.22);
+}
+
+.secondary-btn.accent {
+  background: rgba(59, 130, 246, 0.2);
+  border-color: rgba(59, 130, 246, 0.45);
+  color: #bfdbfe;
+}
+
+.secondary-btn.accent:hover {
+  background: rgba(59, 130, 246, 0.32);
+}
+
+.secondary-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.btn-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.ai-status {
+  border-radius: 7px;
+  padding: 6px 8px;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.ai-status.ok {
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #a7f3d0;
+}
+
+.ai-status.err {
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #fecaca;
+}
+
+.ai-status.info {
+  background: rgba(59, 130, 246, 0.14);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  color: #bfdbfe;
 }
 
 .slider-header {

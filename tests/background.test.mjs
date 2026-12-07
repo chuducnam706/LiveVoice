@@ -113,4 +113,25 @@ test('background keeps capture, video changes and settings in sync', async (t) =
     assert.equal(overview.settings.sourceLang, 'ja');
     assert.equal(overview.state.captureSettings.sourceLang, 'zh');
   });
+
+  await t.test('AI keys are preserved per provider and tab title updates are forwarded to offscreen', async () => {
+    assert.equal((await start()).ok, true);
+    await send({
+      type: 'SAVE_SETTINGS',
+      tabId: 42,
+      settings: { translationProvider: 'gemini', aiApiKeys: { gemini: 'AIza-key-1' } },
+    });
+    await send({
+      type: 'SAVE_SETTINGS',
+      tabId: 42,
+      settings: { translationProvider: 'groq', aiApiKeys: { groq: 'gsk-key-2' } },
+    });
+    assert.equal(savedSettings.aiApiKeys.gemini, 'AIza-key-1');
+    assert.equal(savedSettings.aiApiKeys.groq, 'gsk-key-2');
+
+    onTabUpdated(42, { title: 'Deep Dive into WebGPU' });
+    await flush();
+    assert.equal(offscreenMessages.at(-1).type, 'UPDATE_TAB_CONTEXT');
+    assert.equal(offscreenMessages.at(-1).tabTitle, 'Deep Dive into WebGPU');
+  });
 });

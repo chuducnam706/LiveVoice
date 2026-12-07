@@ -1,6 +1,20 @@
+import { DEFAULT_SETTINGS, resolveTranslationConfig } from './constants.js';
+import {
+  AI_TEST_TIMEOUT_MS,
+  AI_TRANSLATE_TIMEOUT_MS,
+  AiTranslationError,
+  scrubSecret,
+  translateWithAi,
+  validateBaseUrl,
+  validateModelId,
+} from './ai-translator.js';
+
 const GOOGLE_TIMEOUT_MS = 1800;
 const CHROME_TIMEOUT_MS = 750;
 const MYMEMORY_TIMEOUT_MS = 1500;
+const MAX_CONTEXT_TURNS = 5;
+const PERMANENT_ERROR_COOLDOWN_MS = 30_000;
+const RATE_LIMIT_COOLDOWN_MS = 8_000;
 const DISREGARD_IDIOM = /(^|[.!?]\s+|\band\s+)let\s+((?:[\p{L}\p{M}\p{N}'’-]+\s+){0,6}(?:security|safety|consequences|risks?|costs?|rules|objections|reputation))\s+be\s+damned\b/giu;
 
 function clarifyEnglishIdioms(text) {
@@ -35,10 +49,96 @@ export function parseGoogleDictResponse(data) {
 }
 
 export class LiveTranslator {
-  constructor(fetchImpl = globalThis.fetch?.bind(globalThis)) {
-    this.fetch = fetchImpl;
+  constructor(fetchImpl = null, options = {}) {
+    this.fetch = fetchImpl ?? ((...args) => globalThis.fetch(...args));
+    this.now = options.now ?? (() => Date.now());
     this.chromeTranslators = new Map();
     this.lastEngine = 'Google Translate';
+    this.aiConfig = resolveTranslationConfig(DEFAULT_SETTINGS);
+    this.contextTitle = '';
+    this.contextHistory = [];
+    this.inFlightOriginals = new Map();
+    this.contextGeneration = 0;
+    this.nextRequestId = 0;
+    this.aiCooldownUntil = 0;
+    this.lastAiError = '';
+  }
+
+  configure(settings) {
+    this.aiConfig = resolveTranslationConfig(settings);
+    this.aiCooldownUntil = 0;
+    this.lastAiError = '';
+  }
+
+  setContextTitle(title = '') {
+    this.contextTitle = typeof title === 'string' ? title.trim() : '';
+  }
+
+  resetContext(title = '') {
+    this.contextGeneration++;
+    this.contextHistory = [];
+    this.inFlightOriginals.clear();
+    this.setContextTitle(title);
+  }
+
+  _buildContextSnapshot() {
+    const combined = [...this.contextHistory];
+    for (const original of this.inFlightOriginals.values()) {
+      combined.push({ original, translated: '' });
+    }
+    return {
+      title: this.contextTitle,
+      history: combined.slice(-MAX_CONTEXT_TURNS),
+    };
+  }
+
+  _recordContextTurn(generation, original, translated) {
+    if (generation !== this.contextGeneration || !original || !translated) return;
+    this.contextHistory = [
+      ...this.contextHistory.slice(-(MAX_CONTEXT_TURNS - 1)),
+      { original, translated },
+    ];
+  }
+
+  async testConnection(settings) {
+    const config = resolveTranslationConfig(settings);
+    if (config.provider === 'google') {
+      return { ok: true, engine: 'Google Translate', translated: 'Sẵn sàng dùng Google Translate.', latencyMs: 0 };
+    }
+    if (config.spec.requiresKey && !config.apiKey) {
+      return { ok: false, error: `Vui lòng nhập API key cho ${config.engineName}.` };
+    }
+
+    try {
+      validateBaseUrl(config.baseUrl);
+      validateModelId(config.model);
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Cấu hình AI không hợp lệ.' };
+    }
+
+    const startedAt = this.now();
+    try {
+      const translated = await translateWithAi({
+        text: 'Hello, nice to meet you.',
+        sourceLang: 'en',
+        targetLang: settings?.targetLang || 'vi',
+        config,
+        context: { title: 'Connection test', history: [] },
+        fetchImpl: this.fetch,
+        timeoutMs: AI_TEST_TIMEOUT_MS,
+      });
+      return {
+        ok: true,
+        engine: config.engineName,
+        translated,
+        latencyMs: Math.max(0, Math.round(this.now() - startedAt)),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: scrubSecret(err?.message || 'Không thể kết nối tới AI provider.', config.apiKey),
+      };
+    }
   }
 
   /**
@@ -155,12 +255,59 @@ export class LiveTranslator {
     if (sourceLang === targetLang) {
       return { translated: clean, engine: 'Direct' };
     }
+
+    const generation = this.contextGeneration;
+    let fallbackReason = '';
+
+    // Tier 0: Context-aware AI provider (when user enabled & configured a key/local endpoint)
+    if (this.aiConfig.isAiEnabled) {
+      const now = this.now();
+      if (now >= this.aiCooldownUntil) {
+        const snapshot = this._buildContextSnapshot();
+        const requestId = ++this.nextRequestId;
+        this.inFlightOriginals.set(requestId, clean);
+        try {
+          const aiTranslated = await translateWithAi({
+            text: clean,
+            sourceLang,
+            targetLang,
+            config: this.aiConfig,
+            context: snapshot,
+            fetchImpl: this.fetch,
+            timeoutMs: AI_TRANSLATE_TIMEOUT_MS,
+          });
+          this.inFlightOriginals.delete(requestId);
+          this.lastEngine = this.aiConfig.engineName;
+          this.lastAiError = '';
+          this._recordContextTurn(generation, clean, aiTranslated);
+          return { translated: aiTranslated, engine: this.aiConfig.engineName };
+        } catch (err) {
+          this.inFlightOriginals.delete(requestId);
+          const safeMsg = scrubSecret(err?.message || 'Lỗi dịch AI', this.aiConfig.apiKey);
+          fallbackReason = safeMsg;
+          this.lastAiError = safeMsg;
+          if (err instanceof AiTranslationError && err.permanent) {
+            this.aiCooldownUntil = now + PERMANENT_ERROR_COOLDOWN_MS;
+          } else if (err instanceof AiTranslationError && err.rateLimited) {
+            this.aiCooldownUntil = now + RATE_LIMIT_COOLDOWN_MS;
+          }
+          console.warn(`[LiveVoice] AI translation failed (${this.aiConfig.provider}), falling back:`, safeMsg);
+        }
+      } else {
+        fallbackReason = this.lastAiError || 'AI tạm nghỉ do lỗi cấu hình/key';
+      }
+    }
+
     const input = sourceLang === 'en' && targetLang === 'vi' ? clarifyEnglishIdioms(clean) : clean;
+    const withFallback = (translated, engine) => {
+      this._recordContextTurn(generation, clean, translated);
+      return fallbackReason ? { translated, engine, fallbackReason } : { translated, engine };
+    };
 
     // Tier 1: Google Translate
     try {
       const google = await this._translateWithGoogleDict(input, sourceLang, targetLang);
-      return { translated: google, engine: 'Google Translate' };
+      return withFallback(google, 'Google Translate');
     } catch (err) {
       console.warn('[LiveVoice] Google translate failed, trying offline fallback:', err?.message);
     }
@@ -172,17 +319,19 @@ export class LiveTranslator {
       new Promise((resolve) => signal.addEventListener('abort', () => resolve(null), { once: true })),
     ]);
     if (builtin) {
-      return { translated: builtin, engine: 'Chrome Offline AI' };
+      return withFallback(builtin, 'Chrome Offline AI');
     }
 
     // Tier 3: MyMemory free endpoint
     try {
       const mem = await this._translateWithMyMemory(input, sourceLang, targetLang);
-      return { translated: mem, engine: 'MyMemory Free' };
+      return withFallback(mem, 'MyMemory Free');
     } catch (err) {
       console.warn('[LiveVoice] MyMemory fallback failed:', err?.message);
     }
 
-    return { translated: clean, engine: 'Original (offline)' };
+    return fallbackReason
+      ? { translated: clean, engine: 'Original (offline)', fallbackReason }
+      : { translated: clean, engine: 'Original (offline)' };
   }
 }

@@ -57,4 +57,43 @@ test('popup switches capture to the visible tab and can stop capture on that tab
   assert.equal(elements.get('toggleLabel').textContent, 'Dừng dịch');
   await elements.get('toggleBtn').handlers.click();
   assert.deepEqual(responses.at(-1), { type: 'STOP_SESSION' });
+
+  // Configure Gemini AI key and verify Save + Test Connection in popup
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.ok(url.includes('generativelanguage.googleapis.com'));
+    assert.equal(init.headers['x-goog-api-key'], 'AIza-popup-test-key');
+    return {
+      ok: true,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: 'Xin chào, rất vui được gặp bạn.' }] } }],
+      }),
+    };
+  });
+
+  elements.get('translationProvider').value = 'gemini';
+  await elements.get('translationProvider').handlers.change();
+  elements.get('aiApiKey').value = 'AIza-popup-test-key';
+  elements.get('aiModel').value = 'gemini-3.5-flash-lite';
+  elements.get('aiTone').value = 'natural';
+
+  elements.get('toggleKeyVisibility').handlers.click();
+  assert.equal(elements.get('aiApiKey').type, 'text');
+  elements.get('toggleKeyVisibility').handlers.click();
+  assert.equal(elements.get('aiApiKey').type, 'password');
+
+  await elements.get('saveAiBtn').handlers.click();
+  assert.deepEqual(responses.at(-1), {
+    type: 'SAVE_SETTINGS',
+    tabId: 12,
+    settings: {
+      translationProvider: 'gemini',
+      aiApiKeys: { gemini: 'AIza-popup-test-key' },
+      aiModels: { gemini: 'gemini-3.5-flash-lite' },
+      aiTone: 'natural',
+    },
+  });
+
+  await elements.get('testAiBtn').handlers.click();
+  assert.match(elements.get('aiTestStatus').textContent, /Kết nối thành công/);
+  assert.match(elements.get('aiTestStatus').textContent, /Xin chào, rất vui được gặp bạn\./);
 });

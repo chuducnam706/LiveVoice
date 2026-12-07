@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, resolveSttModel } from './lib/constants.js';
+import { DEFAULT_SETTINGS, mergeSettings, resolveSttModel } from './lib/constants.js';
 import { downsampleTo16k, VadChunker } from './lib/vad-utils.js';
 import { SentenceAccumulator } from './lib/text-utils.js';
 import { LiveTranslator } from './lib/translator.js';
@@ -100,7 +100,7 @@ function queueTranslation(phrase, sttLatencyMs, captureEnd) {
   translationTail = translationTail.then(async () => {
     const translation = await result;
     if (!isRunning || session !== transcriptSession || !translation?.translated) return;
-    const { translated, engine, latencyMs } = translation;
+    const { translated, engine, latencyMs, fallbackReason } = translation;
 
     if (settings.ttsEnabled && engine !== 'Original (offline)') {
       ttsPlayer.enqueue(translated, captureEnd);
@@ -112,6 +112,7 @@ function queueTranslation(phrase, sttLatencyMs, captureEnd) {
       original: phrase,
       translated,
       translateEngine: engine,
+      translateFallbackReason: fallbackReason || '',
       sttBackend: currentBackend,
       sttLatencyMs,
       translateLatencyMs: latencyMs,
@@ -163,7 +164,7 @@ function handleTranscript(msg) {
   flushAfterPause();
 }
 
-function resetTranscriptSession() {
+function resetTranscriptSession(contextTitle) {
   transcriptSession++;
   translationTail = Promise.resolve();
   lastCompletedChunk = chunksSentCount;
@@ -173,6 +174,11 @@ function resetTranscriptSession() {
   clearSentenceFlushTimer();
   sentenceBuffer.reset(settings.sourceLang);
   vad.reset();
+  if (typeof contextTitle === 'string') {
+    translator.resetContext(contextTitle);
+  } else {
+    translator.resetContext(translator.contextTitle);
+  }
   sttWorker?.postMessage({ type: 'reset', session: transcriptSession });
 }
 
@@ -230,10 +236,11 @@ function ensureWorker() {
   return sttWorker;
 }
 
-async function startCapture({ streamId, tabId, captureId, userSettings }) {
+async function startCapture({ streamId, tabId, captureId, tabTitle, userSettings }) {
   await stopCapture(false);
 
-  settings = { ...DEFAULT_SETTINGS, ...(userSettings || {}) };
+  settings = mergeSettings(DEFAULT_SETTINGS, userSettings || {});
+  translator.configure(settings);
   activeTabId = tabId;
   activeCaptureId = captureId;
   activeVideoRevision = 0;
@@ -252,7 +259,7 @@ async function startCapture({ streamId, tabId, captureId, userSettings }) {
   // Start loading Moonshine / Whisper immediately in parallel with audio setup
   const worker = ensureWorker();
   modelReady = false;
-  resetTranscriptSession();
+  resetTranscriptSession(tabTitle || '');
   worker.postMessage({
     type: 'load',
     modelKey: settings.whisperModel,
@@ -420,7 +427,8 @@ async function stopCapture(notify = true) {
 function applySettingsUpdate(newSettings, videoRevision) {
   const previousSettings = settings;
   const prevSpec = resolveSttModel(previousSettings.whisperModel, previousSettings.sourceLang);
-  settings = { ...settings, ...newSettings };
+  settings = mergeSettings(settings, newSettings);
+  translator.configure(settings);
   const nextSpec = resolveSttModel(settings.whisperModel, settings.sourceLang);
 
   const modelChanged = prevSpec.id !== nextSpec.id;
@@ -471,8 +479,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message.type === 'RESET_CAPTURE_CONTEXT') {
     if (isRunning && message.captureId === activeCaptureId) {
       activeVideoRevision = message.videoRevision;
-      resetTranscriptSession();
+      resetTranscriptSession(typeof message.tabTitle === 'string' ? message.tabTitle : '');
       ttsPlayer.stop();
+    }
+    sendResponse({ ok: true });
+    return false;
+  }
+  if (message.type === 'UPDATE_TAB_CONTEXT') {
+    if (isRunning && message.captureId === activeCaptureId && typeof message.tabTitle === 'string') {
+      translator.setContextTitle(message.tabTitle);
     }
     sendResponse({ ok: true });
     return false;

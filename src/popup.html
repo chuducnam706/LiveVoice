@@ -13,7 +13,7 @@
           <div class="logo-dot" id="statusDot"></div>
           <div>
             <h1 class="title">LiveVoice</h1>
-            <p class="subtitle">Dịch trực tiếp · 100% miễn phí</p>
+            <p class="subtitle">Dịch trực tiếp · Tự nhiên theo ngữ cảnh</p>
           </div>
         </div>
         <span class="badge" id="backendBadge">Sẵn sàng</span>
@@ -67,6 +67,76 @@
           <span class="label">Chế độ AI nghe (tải 1 lần, chạy offline)</span>
           <select id="whisperModel"></select>
         </label>
+      </section>
+
+      <section class="card">
+        <label class="field">
+          <span class="label-strong">Động cơ dịch (AI theo ngữ cảnh)</span>
+          <select id="translationProvider"></select>
+        </label>
+        <div class="hint" id="aiProviderHint">Dịch nhanh, miễn phí 100%, không cần API key.</div>
+
+        <div id="aiConfigPanel" class="sub-controls hidden">
+          <label class="field">
+            <span class="label">API Key</span>
+            <div class="input-row">
+              <input
+                type="password"
+                id="aiApiKey"
+                class="text-input"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="Dán API key của bạn..."
+              />
+              <button
+                type="button"
+                id="toggleKeyVisibility"
+                class="icon-btn"
+                title="Hiện / ẩn API key"
+                aria-label="Hiện hoặc ẩn API key"
+              >
+                Hiện
+              </button>
+            </div>
+          </label>
+
+          <div class="row-2">
+            <label class="field">
+              <span class="label">Model AI</span>
+              <input
+                type="text"
+                id="aiModel"
+                class="text-input"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </label>
+            <label class="field">
+              <span class="label">Phong cách dịch</span>
+              <select id="aiTone"></select>
+            </label>
+          </div>
+
+          <label class="field hidden" id="aiBaseUrlField">
+            <span class="label">Base URL (OpenAI-compatible)</span>
+            <input
+              type="url"
+              id="aiBaseUrl"
+              class="text-input"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="https://openrouter.ai/api/v1 hoặc http://localhost:11434/v1"
+            />
+          </label>
+
+          <div class="btn-row">
+            <button type="button" id="saveAiBtn" class="secondary-btn accent">Lưu cấu hình AI</button>
+            <button type="button" id="testAiBtn" class="secondary-btn">Kiểm tra kết nối</button>
+          </div>
+
+          <div id="aiTestStatus" class="ai-status hidden" role="status"></div>
+          <div class="hint">Key chỉ lưu cục bộ trên máy bạn. Nếu AI lỗi sẽ tự dự phòng Google Translate.</div>
+        </div>
       </section>
 
       <section class="card">

@@ -1,10 +1,13 @@
 import {
+  AI_TONES,
   DEFAULT_SETTINGS,
   MODEL_PRESETS,
-  resolveSttModel,
   SOURCE_LANGUAGES,
   TARGET_LANGUAGES,
+  TRANSLATION_PROVIDERS,
+  mergeSettings,
 } from './lib/constants.js';
+import { validateBaseUrl, validateModelId } from './lib/ai-translator.js';
 import { LiveTranslator } from './lib/translator.js';
 
 const el = {
@@ -27,6 +30,18 @@ const el = {
   sourceLang: document.getElementById('sourceLang'),
   targetLang: document.getElementById('targetLang'),
   whisperModel: document.getElementById('whisperModel'),
+  translationProvider: document.getElementById('translationProvider'),
+  aiProviderHint: document.getElementById('aiProviderHint'),
+  aiConfigPanel: document.getElementById('aiConfigPanel'),
+  aiApiKey: document.getElementById('aiApiKey'),
+  toggleKeyVisibility: document.getElementById('toggleKeyVisibility'),
+  aiModel: document.getElementById('aiModel'),
+  aiTone: document.getElementById('aiTone'),
+  aiBaseUrlField: document.getElementById('aiBaseUrlField'),
+  aiBaseUrl: document.getElementById('aiBaseUrl'),
+  saveAiBtn: document.getElementById('saveAiBtn'),
+  testAiBtn: document.getElementById('testAiBtn'),
+  aiTestStatus: document.getElementById('aiTestStatus'),
   ttsEnabled: document.getElementById('ttsEnabled'),
   ttsControls: document.getElementById('ttsControls'),
   ttsProvider: document.getElementById('ttsProvider'),
@@ -40,8 +55,9 @@ const el = {
 
 const translatorWarmup = new LiveTranslator();
 let currentState = { running: false, phase: 'idle' };
-let currentSettings = { ...DEFAULT_SETTINGS };
+let currentSettings = mergeSettings(DEFAULT_SETTINGS);
 let popupTabId = null;
+let keyVisible = false;
 
 function isCapturingThisTab(state = currentState) {
   return state.running && state.tabId === popupTabId;
@@ -66,18 +82,57 @@ function populateSelects() {
   el.whisperModel.innerHTML = Object.entries(MODEL_PRESETS)
     .map(([key, info]) => `<option value="${key}">${info.label}</option>`)
     .join('');
+
+  el.translationProvider.innerHTML = Object.values(TRANSLATION_PROVIDERS)
+    .map((item) => `<option value="${item.id}">${item.label}</option>`)
+    .join('');
+
+  el.aiTone.innerHTML = AI_TONES
+    .map((tone) => `<option value="${tone.id}">${tone.label}</option>`)
+    .join('');
+}
+
+function setAiStatus(message = '', kind = 'info') {
+  el.aiTestStatus.textContent = message;
+  el.aiTestStatus.className = message ? `ai-status ${kind}` : 'ai-status hidden';
+}
+
+function resetKeyVisibility() {
+  keyVisible = false;
+  el.aiApiKey.type = 'password';
+  el.toggleKeyVisibility.textContent = 'Hiện';
+}
+
+function renderAiPanelForProvider(providerId) {
+  const spec = TRANSLATION_PROVIDERS[providerId] || TRANSLATION_PROVIDERS.google;
+  const isAi = spec.id !== 'google';
+
+  el.aiProviderHint.textContent = spec.helpText;
+  el.aiConfigPanel.classList.toggle('hidden', !isAi);
+  el.aiBaseUrlField.classList.toggle('hidden', spec.id !== 'custom');
+  resetKeyVisibility();
+
+  if (!isAi) {
+    setAiStatus('');
+    return;
+  }
+
+  el.aiApiKey.value = currentSettings.aiApiKeys?.[spec.id] || '';
+  el.aiApiKey.placeholder = spec.keyPlaceholder || 'Dán API key của bạn...';
+  el.aiModel.value = currentSettings.aiModels?.[spec.id] || spec.defaultModel;
+  el.aiModel.placeholder = spec.modelPlaceholder || spec.defaultModel;
+  el.aiTone.value = currentSettings.aiTone || 'natural';
+  el.aiBaseUrl.value = currentSettings.aiBaseUrl || TRANSLATION_PROVIDERS.custom.defaultBaseUrl;
 }
 
 function renderSettings(settings) {
-  currentSettings = { ...DEFAULT_SETTINGS, ...settings };
-  currentSettings.whisperModel = resolveSttModel(
-    currentSettings.whisperModel,
-    currentSettings.sourceLang
-  ).presetKey;
+  currentSettings = mergeSettings(DEFAULT_SETTINGS, settings);
 
   el.sourceLang.value = currentSettings.sourceLang;
   el.targetLang.value = currentSettings.targetLang;
   el.whisperModel.value = currentSettings.whisperModel;
+  el.translationProvider.value = currentSettings.translationProvider;
+  renderAiPanelForProvider(currentSettings.translationProvider);
   el.ttsEnabled.checked = Boolean(currentSettings.ttsEnabled);
   el.ttsControls.classList.toggle('disabled', !currentSettings.ttsEnabled);
   el.ttsProvider.value = currentSettings.ttsProvider;
@@ -195,6 +250,22 @@ async function handleToggle() {
       return;
     }
 
+    if (el.translationProvider.value && el.translationProvider.value !== 'google') {
+      const built = buildAiPartialFromInputs();
+      if (built.ok) {
+        const provider = built.spec?.id;
+        const hasPendingChange =
+          currentSettings.translationProvider !== provider ||
+          (currentSettings.aiApiKeys?.[provider] || '') !== (built.apiKey || '') ||
+          (currentSettings.aiModels?.[provider] || '') !== (built.partial.aiModels?.[provider] || '') ||
+          currentSettings.aiTone !== built.partial.aiTone ||
+          (provider === 'custom' && currentSettings.aiBaseUrl !== built.baseUrl);
+        if (hasPendingChange) {
+          await savePartialSettings(built.partial);
+        }
+      }
+    }
+
     translatorWarmup
       .warmChromeTranslator(currentSettings.sourceLang, currentSettings.targetLang)
       .catch(() => {});
@@ -221,6 +292,122 @@ async function handleToggle() {
   }
 }
 
+async function requestCustomHostPermissionIfNeeded(provider, baseUrl) {
+  if (provider !== 'custom' || !chrome.permissions?.request) return;
+  try {
+    const parsed = new URL(baseUrl);
+    if (parsed.protocol !== 'https:') return;
+    const originPattern = `${parsed.origin}/*`;
+    const alreadyGranted = await chrome.permissions.contains?.({ origins: [originPattern] });
+    if (!alreadyGranted) {
+      await chrome.permissions.request({ origins: [originPattern] });
+    }
+  } catch {
+    // Ignore optional permission errors; request may still work with CORS
+  }
+}
+
+function buildAiPartialFromInputs() {
+  const provider = el.translationProvider.value;
+  const spec = TRANSLATION_PROVIDERS[provider] || TRANSLATION_PROVIDERS.google;
+  if (spec.id === 'google') {
+    return { ok: true, partial: { translationProvider: 'google' } };
+  }
+
+  const apiKey = (el.aiApiKey.value || '').trim();
+  const modelInput = (el.aiModel.value || '').trim() || spec.defaultModel;
+  const tone = el.aiTone.value || 'natural';
+
+  let validatedModel;
+  try {
+    validatedModel = validateModelId(modelInput);
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Tên Model không hợp lệ.' };
+  }
+
+  let validatedBaseUrl = spec.defaultBaseUrl;
+  if (spec.id === 'custom') {
+    try {
+      validatedBaseUrl = validateBaseUrl(el.aiBaseUrl.value || spec.defaultBaseUrl);
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Base URL không hợp lệ.' };
+    }
+  }
+
+  const partial = {
+    translationProvider: spec.id,
+    aiApiKeys: { [spec.id]: apiKey },
+    aiModels: { [spec.id]: validatedModel },
+    aiTone: tone,
+  };
+  if (spec.id === 'custom') {
+    partial.aiBaseUrl = validatedBaseUrl;
+  }
+
+  return { ok: true, partial, spec, apiKey, baseUrl: validatedBaseUrl };
+}
+
+async function handleSaveAiConfig() {
+  const built = buildAiPartialFromInputs();
+  if (!built.ok) {
+    setAiStatus(built.error, 'err');
+    return false;
+  }
+
+  if (built.spec?.id === 'custom') {
+    await requestCustomHostPermissionIfNeeded('custom', built.baseUrl);
+  }
+
+  await savePartialSettings(built.partial);
+
+  if (built.spec?.requiresKey && !built.apiKey) {
+    setAiStatus(`Đã lưu, nhưng bạn cần nhập API key để bật ${built.spec.engineName}.`, 'info');
+  } else {
+    setAiStatus(`Đã lưu cấu hình ${built.spec?.engineName || 'AI'}!`, 'ok');
+  }
+  return true;
+}
+
+async function handleTestAiConnection() {
+  const built = buildAiPartialFromInputs();
+  if (!built.ok) {
+    setAiStatus(built.error, 'err');
+    return;
+  }
+
+  if (built.spec?.requiresKey && !built.apiKey) {
+    setAiStatus(`Vui lòng nhập API key cho ${built.spec.engineName} trước khi kiểm tra.`, 'err');
+    return;
+  }
+
+  if (built.spec?.id === 'custom') {
+    await requestCustomHostPermissionIfNeeded('custom', built.baseUrl);
+  }
+
+  el.testAiBtn.disabled = true;
+  el.saveAiBtn.disabled = true;
+  setAiStatus(`Đang kiểm tra kết nối ${built.spec?.engineName || 'AI'}...`, 'info');
+
+  try {
+    const candidateSettings = mergeSettings(currentSettings, built.partial);
+    const result = await translatorWarmup.testConnection(candidateSettings);
+    if (result.ok) {
+      await savePartialSettings(built.partial);
+      setAiStatus(
+        `Kết nối thành công (${result.latencyMs}ms): "${result.translated}"`,
+        'ok'
+      );
+    } else {
+      setAiStatus(result.error || 'Không thể kết nối tới AI.', 'err');
+    }
+  } catch (err) {
+    setAiStatus(err?.message || 'Lỗi kiểm tra kết nối AI.', 'err');
+  } finally {
+    el.testAiBtn.disabled = false;
+    el.saveAiBtn.disabled = false;
+  }
+}
+
 function bindEvents() {
   el.toggleBtn.addEventListener('click', handleToggle);
 
@@ -235,6 +422,32 @@ function bindEvents() {
   el.whisperModel.addEventListener('change', () => {
     savePartialSettings({ whisperModel: el.whisperModel.value });
   });
+
+  el.translationProvider.addEventListener('change', async () => {
+    const nextProvider = el.translationProvider.value;
+    const spec = TRANSLATION_PROVIDERS[nextProvider] || TRANSLATION_PROVIDERS.google;
+    setAiStatus('');
+    renderAiPanelForProvider(spec.id);
+    await savePartialSettings({ translationProvider: spec.id });
+
+    const hasKey = Boolean((currentSettings.aiApiKeys?.[spec.id] || '').trim());
+    if (spec.id !== 'google' && spec.requiresKey && !hasKey) {
+      setAiStatus(`Dán API key cho ${spec.engineName} rồi bấm Lưu hoặc Kiểm tra.`, 'info');
+    }
+  });
+
+  el.toggleKeyVisibility.addEventListener('click', () => {
+    keyVisible = !keyVisible;
+    el.aiApiKey.type = keyVisible ? 'text' : 'password';
+    el.toggleKeyVisibility.textContent = keyVisible ? 'Ẩn' : 'Hiện';
+  });
+
+  el.aiTone.addEventListener('change', () => {
+    handleSaveAiConfig();
+  });
+
+  el.saveAiBtn.addEventListener('click', handleSaveAiConfig);
+  el.testAiBtn.addEventListener('click', handleTestAiConnection);
 
   el.ttsEnabled.addEventListener('change', () => {
     el.ttsControls.classList.toggle('disabled', !el.ttsEnabled.checked);

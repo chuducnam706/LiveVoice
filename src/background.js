@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, resolveSttModel } from './lib/constants.js';
+import { DEFAULT_SETTINGS, mergeSettings, resolveSttModel } from './lib/constants.js';
 import { pickBestSystemVoice } from './lib/tts-player.js';
 
 const OFFSCREEN_URL = 'src/offscreen.html';
@@ -8,6 +8,7 @@ let sessionAction = Promise.resolve();
 
 const EMPTY_OUTPUT = {
   translateEngine: '',
+  translateFallbackReason: '',
   ttsBackend: '',
   ttsError: '',
   sttLatencyMs: 0,
@@ -39,22 +40,19 @@ function runSessionAction(action) {
 
 async function getSettings() {
   const stored = await chrome.storage.local.get('settings');
-  const merged = { ...DEFAULT_SETTINGS, ...(stored.settings || {}) };
-  // Migrate legacy model preset keys ('tiny'/'base'/'small') cleanly
-  merged.whisperModel = resolveSttModel(merged.whisperModel, merged.sourceLang).presetKey;
-  return merged;
+  return mergeSettings(DEFAULT_SETTINGS, stored.settings || {});
 }
 
 async function saveSettings(partial, tabId) {
   const defaults = await getSettings();
-  const next = { ...defaults, ...partial };
+  const next = mergeSettings(defaults, partial);
   await chrome.storage.local.set({ settings: next });
 
   const state = await getRuntimeState();
   if (!state.running || (tabId && state.tabId !== tabId)) return next;
 
   const previous = state.captureSettings ?? defaults;
-  const settings = { ...previous, ...partial };
+  const settings = mergeSettings(previous, partial);
   const videoRevision = state.videoRevision + 1;
   const response = await chrome.runtime.sendMessage({
     target: 'offscreen',
@@ -240,6 +238,7 @@ async function startSession({ streamId, tabId, tabUrl, tabTitle }) {
     streamId,
     tabId,
     captureId,
+    tabTitle: tabTitle || '',
     userSettings: settings,
   });
   if (!response?.ok) throw new Error(response?.error || 'Không thể khởi động thu âm thanh tab');
@@ -288,24 +287,48 @@ function youtubeVideoId(url) {
   }
 }
 
-chrome.tabs.onUpdated.addListener((tabId, { url }) => {
-  if (!url) return;
-  const nextVideo = youtubeVideoId(url);
-  runSessionAction(async () => {
-    const state = await getRuntimeState();
-    if (!state.running || state.tabId !== tabId || nextVideo === youtubeVideoId(state.tabUrl)) return;
-    await chrome.runtime.sendMessage({
-      target: 'offscreen', type: 'RESET_CAPTURE_CONTEXT', captureId: state.captureId,
-      videoRevision: state.videoRevision + 1,
-    });
-    await sendToOverlay(tabId, { type: 'OVERLAY_HIDE' });
-    await setRuntimeState({
-      ...EMPTY_OUTPUT,
-      tabUrl: url,
-      videoRevision: state.videoRevision + 1,
-      statusMessage: nextVideo ? 'Đang nghe video mới trong tab này…' : 'Đang chờ âm thanh ở trang mới…',
-    });
-  }).catch((error) => console.warn('[LiveVoice] Could not reset video context:', error?.message));
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  const url = changeInfo?.url;
+  const title = changeInfo?.title;
+
+  if (url) {
+    const nextVideo = youtubeVideoId(url);
+    runSessionAction(async () => {
+      const state = await getRuntimeState();
+      if (!state.running || state.tabId !== tabId || nextVideo === youtubeVideoId(state.tabUrl)) return;
+      const nextTitle = tab?.title || title || '';
+      await chrome.runtime.sendMessage({
+        target: 'offscreen',
+        type: 'RESET_CAPTURE_CONTEXT',
+        captureId: state.captureId,
+        videoRevision: state.videoRevision + 1,
+        tabTitle: nextTitle,
+      });
+      await sendToOverlay(tabId, { type: 'OVERLAY_HIDE' });
+      await setRuntimeState({
+        ...EMPTY_OUTPUT,
+        tabUrl: url,
+        tabTitle: nextTitle,
+        videoRevision: state.videoRevision + 1,
+        statusMessage: nextVideo ? 'Đang nghe video mới trong tab này…' : 'Đang chờ âm thanh ở trang mới…',
+      });
+    }).catch((error) => console.warn('[LiveVoice] Could not reset video context:', error?.message));
+    return;
+  }
+
+  if (title) {
+    runSessionAction(async () => {
+      const state = await getRuntimeState();
+      if (!state.running || state.tabId !== tabId || state.tabTitle === title) return;
+      await chrome.runtime.sendMessage({
+        target: 'offscreen',
+        type: 'UPDATE_TAB_CONTEXT',
+        captureId: state.captureId,
+        tabTitle: title,
+      });
+      await setRuntimeState({ tabTitle: title });
+    }).catch((error) => console.warn('[LiveVoice] Could not update tab title context:', error?.message));
+  }
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -407,17 +430,21 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           minimumFractionDigits: 1,
           maximumFractionDigits: 1,
         });
+        const fallbackNote = message.translateFallbackReason
+          ? ` (${message.translateFallbackReason})`
+          : '';
         await setRuntimeState({
           phase: 'listening',
           lastOriginal: message.original || '',
           lastTranslated: message.translated || '',
           translateEngine: message.translateEngine || '',
+          translateFallbackReason: message.translateFallbackReason || '',
           sttBackend: message.sttBackend || current.sttBackend,
           sttLatencyMs: message.sttLatencyMs || 0,
           translateLatencyMs: message.translateLatencyMs || 0,
           statusMessage: message.translateEngine === 'Original (offline)'
             ? 'Chưa có bản dịch · đang hiển thị lời gốc'
-            : `Bản chữ trễ ${delaySeconds} giây · ${message.translateEngine || 'Dịch trực tiếp'}`,
+            : `Bản chữ trễ ${delaySeconds} giây · ${message.translateEngine || 'Dịch trực tiếp'}${fallbackNote}`,
         });
 
         if (settings.showOverlay && message.tabId && message.translated) {
