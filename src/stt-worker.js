@@ -1,13 +1,15 @@
-import { env, pipeline } from '@huggingface/transformers';
+import { env, pipeline } from '/ort/transformers.min.js';
 import { resolveSttModel, WHISPER_LANG_MAP } from './lib/constants.js';
 import { cleanTranscript, matchTranscriptOverlap } from './lib/text-utils.js';
 
-// Load ONNX Runtime WASM/MJS binaries strictly from local extension bundle (MV3 CSP compliant)
+// Load ONNX Runtime strictly from the local extension bundle (MV3 CSP compliant).
+const runtimeUrl = new URL('/ort/', self.location.origin);
+const wasmSettings = env.backends.onnx.wasm;
 env.allowLocalModels = false;
 env.useBrowserCache = true;
-env.backends.onnx.wasm.wasmPaths = new URL('/ort/', self.location.origin).href;
-env.backends.onnx.wasm.proxy = false;
-env.backends.onnx.wasm.numThreads = 1;
+wasmSettings.wasmPaths = runtimeUrl.href;
+wasmSettings.proxy = false;
+wasmSettings.numThreads = 1;
 
 const MAX_STT_QUEUE = 4;
 const MAX_STT_WAIT_MS = 2400;
@@ -24,6 +26,16 @@ let lastTranscriptHasTrailingOverlap = false;
 let transcriptSession = 0;
 let pendingLoadRequest = null;
 let consecutiveErrors = 0;
+let runtimeInitialized = false;
+
+async function loadWasmBinary() {
+  const response = await fetch(new URL('ort-wasm-simd-threaded.jsep.wasm.gz', runtimeUrl));
+  if (!response.ok || !response.body) {
+    throw new Error(`Không thể đọc bộ chạy ONNX (${response.status})`);
+  }
+  const decompressed = response.body.pipeThrough(new DecompressionStream('gzip'));
+  return new Uint8Array(await new Response(decompressed).arrayBuffer());
+}
 
 async function detectWebGpuSupport() {
   if (typeof navigator === 'undefined' || !navigator.gpu) {
@@ -131,6 +143,10 @@ async function loadModel(presetKey, sourceLang) {
       loadedSpec = null;
     }
 
+    if (!runtimeInitialized) {
+      wasmSettings.wasmBinary = await loadWasmBinary();
+    }
+
     const hasWebGpu = await detectWebGpuSupport();
     if (hasWebGpu) {
       try {
@@ -191,6 +207,7 @@ async function loadModel(presetKey, sourceLang) {
       activeBackend = 'WASM';
     }
 
+    runtimeInitialized = true;
     loadedSpec = spec;
     self.postMessage({
       type: 'model-ready',
@@ -205,6 +222,7 @@ async function loadModel(presetKey, sourceLang) {
       error: `Không thể khởi chạy mô hình AI (${spec.shortName}): ${err?.message || String(err)}`,
     });
   } finally {
+    delete wasmSettings.wasmBinary;
     isLoading = false;
     resumeProcessing();
   }

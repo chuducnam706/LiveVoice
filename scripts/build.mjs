@@ -1,40 +1,70 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { build } from 'vite';
 
 const rootDir = path.resolve(import.meta.dirname, '..');
 const distDir = path.join(rootDir, 'dist');
 const ortDestDir = path.join(distDir, 'ort');
 const iconsDestDir = path.join(distDir, 'icons');
 
-fs.mkdirSync(ortDestDir, { recursive: true });
-fs.mkdirSync(iconsDestDir, { recursive: true });
-
-// 1. Copy ONNX Runtime Web WASM/MJS binaries locally for strict Chrome MV3 CSP
-const ortCandidates = [
-  path.join(rootDir, 'node_modules/@huggingface/transformers/dist'),
-  path.join(rootDir, 'node_modules/onnxruntime-web/dist'),
+const transformersVersion = '3.8.1';
+const transformersTarball = `https://registry.npmjs.org/@huggingface/transformers/-/transformers-${transformersVersion}.tgz`;
+const transformersIntegrity = 'tsTk4zVjImqdqjS8/AOZg2yNLd1z9S5v+7oUPpXaasDRwEDhB+xnglK1k5cad26lL5/ZIaeREgWWy0bs9y9pPA==';
+const browserFiles = [
+  'package/LICENSE',
+  'package/dist/transformers.min.js',
+  'package/dist/ort-wasm-simd-threaded.jsep.mjs',
+  'package/dist/ort-wasm-simd-threaded.jsep.wasm',
 ];
 
-const copiedOrt = new Set();
-for (const dir of ortCandidates) {
-  if (!fs.existsSync(dir)) continue;
-  for (const file of fs.readdirSync(dir)) {
-    if (
-      /^ort-wasm-simd-threaded(\.jsep)?\.(mjs|wasm)$/.test(file) &&
-      !copiedOrt.has(file)
-    ) {
-      fs.copyFileSync(path.join(dir, file), path.join(ortDestDir, file));
-      copiedOrt.add(file);
+function loadBrowserRuntime() {
+  const npmCli = process.env.npm_execpath;
+  if (!npmCli) throw new Error('Use npm run build to package the extension.');
+
+  // The standalone browser bundle includes ONNX Runtime Web. Packing the tarball
+  // avoids installing the unused Node.js bindings and their native binaries.
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'livevoice-runtime-'));
+  try {
+    execFileSync(process.execPath, [
+      npmCli, 'pack', transformersTarball, '--pack-destination', tempDir,
+      '--ignore-scripts', '--prefer-offline', '--quiet',
+    ], { stdio: 'inherit' });
+
+    const archive = path.join(tempDir, `huggingface-transformers-${transformersVersion}.tgz`);
+    const integrity = createHash('sha512').update(fs.readFileSync(archive)).digest('base64');
+    if (integrity !== transformersIntegrity) {
+      throw new Error(`Integrity check failed for Transformers.js ${transformersVersion}`);
     }
+
+    execFileSync('tar', ['-xzf', archive, '-C', tempDir, ...browserFiles], { stdio: 'inherit' });
+    return browserFiles.map((file) => ({
+      name: path.basename(file),
+      contents: fs.readFileSync(path.join(tempDir, file)),
+    }));
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
   }
 }
 
-if (copiedOrt.size === 0) {
-  throw new Error('Failed to locate ONNX Runtime WASM files in node_modules');
+const browserRuntime = loadBrowserRuntime();
+await build({ root: rootDir });
+
+fs.mkdirSync(ortDestDir, { recursive: true });
+fs.mkdirSync(iconsDestDir, { recursive: true });
+for (const { name, contents } of browserRuntime) {
+  if (name.endsWith('.wasm')) {
+    const compressed = zlib.gzipSync(contents, { level: zlib.constants.Z_BEST_COMPRESSION });
+    fs.writeFileSync(path.join(ortDestDir, `${name}.gz`), compressed);
+  } else {
+    fs.writeFileSync(path.join(ortDestDir, name), contents);
+  }
 }
 
-// 2. Generate clean PNG extension icons (16, 48, 128) without external dependencies
+// Generate PNG extension icons without external dependencies.
 function crc32(buf) {
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i++) {
@@ -146,4 +176,4 @@ for (const size of [16, 48, 128]) {
   fs.writeFileSync(path.join(iconsDestDir, `icon${size}.png`), createIconPng(size));
 }
 
-console.log(`Copied ${copiedOrt.size} ORT runtime files to dist/ort/ and generated 3 PNG icons.`);
+console.log('Packaged the browser runtime and generated 3 PNG icons.');

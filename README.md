@@ -31,7 +31,7 @@ Toàn bộ luồng dịch trực tiếp đi qua **4 bước theo thời gian th�
 ### 2. Cài đặt & Build vào Chrome
 
 #### Yêu cầu
-- **Node.js** (v18+ khuyến nghị)
+- **Node.js** (v22 trở lên) và lệnh `tar`
 - **Google Chrome** (hoặc trình duyệt nhân Chromium)
 
 #### Bước 1: Clone dự án và build thư mục `dist/`
@@ -39,12 +39,12 @@ Toàn bộ luồng dịch trực tiếp đi qua **4 bước theo thời gian th�
 ```bash
 git clone https://github.com/chuducnam706/LiveVoice.git
 cd LiveVoice
-npm install
+npm ci
 npm test
 npm run build
 ```
 
-Sau khi chạy `npm run build`, toàn bộ mã tiện ích đã đóng gói nằm trong thư mục `dist/`.
+Lần đầu build, npm tải bản Transformers.js dành cho trình duyệt. Các lần build sau có thể dùng lại npm cache. Tiện ích được đóng gói trong `dist/`. Các mô hình nhận diện giọng nói được tải và lưu trong Chrome khi dùng lần đầu.
 
 #### Bước 2: Nạp tiện ích vào Chrome
 1. Mở Chrome và truy cập: `chrome://extensions`
@@ -181,7 +181,7 @@ LiveVoice runs a **4-stage real-time pipeline** directly inside Chrome:
 ### 2. Installation & Chrome Setup
 
 #### Prerequisites
-- **Node.js** (v18+ recommended)
+- **Node.js** (v22 or later) and the `tar` command
 - **Google Chrome** (or Chromium-based browser)
 
 #### Step 1: Clone, Test & Build
@@ -189,12 +189,12 @@ LiveVoice runs a **4-stage real-time pipeline** directly inside Chrome:
 ```bash
 git clone https://github.com/chuducnam706/LiveVoice.git
 cd LiveVoice
-npm install
+npm ci
 npm test
 npm run build
 ```
 
-This generates the ready-to-load Chrome extension bundle inside `dist/`.
+The first build downloads the Transformers.js browser bundle. Later builds can reuse the npm cache. The ready-to-load extension is in `dist/`. Speech recognition models are downloaded and cached in Chrome on first use.
 
 #### Step 2: Load into Chrome
 1. Open Chrome and navigate to `chrome://extensions`.
@@ -304,7 +304,7 @@ For Claude, create an API key in the [Claude Console](https://platform.claude.co
 ### 7. Development & Testing
 
 ```bash
-npm install        # Install dependencies
+npm ci             # Install build dependencies
 npm test           # Run unit & integration tests (Node built-in test runner)
 npm run build      # Bundle extension into dist/ (Vite + ORT assets + icons)
 ```
