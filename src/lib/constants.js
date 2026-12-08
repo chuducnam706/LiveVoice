@@ -1,3 +1,11 @@
+const OPENAI_DEFAULT_MODEL = 'gpt-6-luna';
+const RETIRED_OPENAI_MODELS = new Set(['gpt-4.1-nano', 'gpt-4.1-nano-2025-04-14']);
+const GROQ_DEFAULT_MODEL = 'openai/gpt-oss-120b';
+const RETIRED_GROQ_MODELS = new Map([
+  ['llama-3.3-70b-versatile', GROQ_DEFAULT_MODEL],
+  ['llama-3.1-8b-instant', 'openai/gpt-oss-20b'],
+]);
+
 export const TRANSLATION_PROVIDERS = {
   google: {
     id: 'google',
@@ -8,40 +16,51 @@ export const TRANSLATION_PROVIDERS = {
     defaultBaseUrl: '',
     keyPlaceholder: '',
     modelPlaceholder: '',
-    helpText: 'Dịch nhanh, miễn phí 100%, không cần API key.',
+    helpText: 'Dùng Google Translate không cần API key. Dịch vụ có thể giới hạn lượt gọi.',
   },
   gemini: {
     id: 'gemini',
-    label: 'Google Gemini AI (Sát nghĩa · nhanh · có Free Tier)',
+    label: 'Google Gemini AI (Có quota miễn phí · có trả phí)',
     engineName: 'Gemini AI',
     requiresKey: true,
     defaultModel: 'gemini-3.5-flash-lite',
     defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     keyPlaceholder: 'AIza...',
     modelPlaceholder: 'gemini-3.5-flash-lite',
-    helpText: 'Lấy key miễn phí tại aistudio.google.com/apikey',
+    helpText: 'Lấy key tại aistudio.google.com/apikey. Quota và chi phí tùy model, dự án và gói API.',
   },
   groq: {
     id: 'groq',
-    label: 'Groq AI (Siêu nhanh · có Free Tier)',
+    label: 'Groq AI (Có quota miễn phí · có trả phí)',
     engineName: 'Groq AI',
     requiresKey: true,
-    defaultModel: 'llama-3.3-70b-versatile',
+    defaultModel: GROQ_DEFAULT_MODEL,
     defaultBaseUrl: 'https://api.groq.com/openai/v1',
     keyPlaceholder: 'gsk_...',
-    modelPlaceholder: 'llama-3.3-70b-versatile',
-    helpText: 'Lấy key miễn phí tại console.groq.com/keys',
+    modelPlaceholder: GROQ_DEFAULT_MODEL,
+    helpText: 'Lấy key tại console.groq.com/keys. Free tier có giới hạn token và lượt gọi. Xem gói hiện tại trong Groq Console.',
   },
   openai: {
     id: 'openai',
-    label: 'OpenAI (GPT-4.1 Nano / Mini)',
+    label: 'OpenAI (GPT-6 Luna · trả phí)',
     engineName: 'OpenAI',
     requiresKey: true,
-    defaultModel: 'gpt-4.1-nano',
+    defaultModel: OPENAI_DEFAULT_MODEL,
     defaultBaseUrl: 'https://api.openai.com/v1',
     keyPlaceholder: 'sk-...',
-    modelPlaceholder: 'gpt-4.1-nano',
-    helpText: 'Lấy key tại platform.openai.com/api-keys',
+    modelPlaceholder: OPENAI_DEFAULT_MODEL,
+    helpText: 'Lấy key tại platform.openai.com/api-keys. GPT-6 Luna cần gói API trả phí và quyền dùng model.',
+  },
+  claude: {
+    id: 'claude',
+    label: 'Claude (Anthropic · trả phí)',
+    engineName: 'Claude',
+    requiresKey: true,
+    defaultModel: 'claude-haiku-5-5',
+    defaultBaseUrl: 'https://api.anthropic.com/v1',
+    keyPlaceholder: 'sk-ant-...',
+    modelPlaceholder: 'claude-haiku-5-5',
+    helpText: 'Lấy API key tại platform.claude.com. Cần credit API.',
   },
   custom: {
     id: 'custom',
@@ -52,7 +71,7 @@ export const TRANSLATION_PROVIDERS = {
     defaultBaseUrl: 'http://localhost:11434/v1',
     keyPlaceholder: 'sk-... (để trống nếu dùng Ollama local)',
     modelPlaceholder: 'qwen2.5:7b hoặc deepseek-chat',
-    helpText: 'Hỗ trợ OpenRouter, DeepSeek hoặc Ollama/LM Studio chạy trên máy.',
+    helpText: 'Chi phí theo nhà cung cấp. DeepSeek tính phí API theo mức dùng. Ollama/LM Studio chạy cục bộ dùng tài nguyên máy.',
   },
 };
 
@@ -65,17 +84,19 @@ export const DEFAULT_SETTINGS = {
   sourceLang: 'en', // 'en' | 'ja' | 'zh' | 'ko' | 'fr' | 'de' | 'es' | 'ru' | 'th' | 'id'
   targetLang: 'vi',
   whisperModel: 'balanced', // 'fast' (Moonshine Tiny / Whisper Tiny) | 'balanced' (Moonshine Base / Whisper Base) | 'accurate' (Whisper Small)
-  translationProvider: 'google', // 'google' | 'gemini' | 'groq' | 'openai' | 'custom'
+  translationProvider: 'google', // 'google' | 'gemini' | 'groq' | 'openai' | 'claude' | 'custom'
   aiApiKeys: {
     gemini: '',
     groq: '',
     openai: '',
+    claude: '',
     custom: '',
   },
   aiModels: {
     gemini: TRANSLATION_PROVIDERS.gemini.defaultModel,
     groq: TRANSLATION_PROVIDERS.groq.defaultModel,
     openai: TRANSLATION_PROVIDERS.openai.defaultModel,
+    claude: TRANSLATION_PROVIDERS.claude.defaultModel,
     custom: TRANSLATION_PROVIDERS.custom.defaultModel,
   },
   aiBaseUrl: TRANSLATION_PROVIDERS.custom.defaultBaseUrl,
@@ -210,6 +231,13 @@ export function mergeSettings(base = DEFAULT_SETTINGS, partial = {}) {
     },
   };
 
+  if (RETIRED_OPENAI_MODELS.has(merged.aiModels.openai?.trim?.())) {
+    merged.aiModels.openai = OPENAI_DEFAULT_MODEL;
+  }
+  const groqReplacement = RETIRED_GROQ_MODELS.get(merged.aiModels.groq?.trim?.());
+  if (groqReplacement) {
+    merged.aiModels.groq = groqReplacement;
+  }
   merged.whisperModel = resolveSttModel(merged.whisperModel, merged.sourceLang).presetKey;
   if (!TRANSLATION_PROVIDERS[merged.translationProvider]) {
     merged.translationProvider = DEFAULT_SETTINGS.translationProvider;

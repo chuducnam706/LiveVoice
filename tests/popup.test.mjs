@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mergeSettings } from '../src/lib/constants.js';
 
 test('popup switches capture to the visible tab and can stop capture on that tab', async (t) => {
   const elements = new Map();
@@ -7,6 +8,8 @@ test('popup switches capture to the visible tab and can stop capture on that tab
   const captureRequests = [];
   const activeTab = { id: 12, url: 'https://www.youtube.com/watch?v=new', title: 'New video' };
   let onMessage;
+  let savedSettings = mergeSettings();
+  let beforeSave;
   const globals = {
     document: {
       getElementById(id) {
@@ -30,6 +33,12 @@ test('popup switches capture to the visible tab and can stop capture on that tab
         async sendMessage(message) {
           responses.push(message);
           if (message.type === 'GET_STATE') return { state: { running: true, phase: 'listening', tabId: 11 } };
+          if (message.type === 'SAVE_SETTINGS') {
+            const result = await beforeSave?.(message.settings);
+            if (result) return result;
+            savedSettings = mergeSettings(savedSettings, message.settings);
+            return { ok: true, settings: savedSettings };
+          }
           return { ok: true };
         },
       },
@@ -96,4 +105,33 @@ test('popup switches capture to the visible tab and can stop capture on that tab
   await elements.get('testAiBtn').handlers.click();
   assert.match(elements.get('aiTestStatus').textContent, /Kết nối thành công/);
   assert.match(elements.get('aiTestStatus').textContent, /Xin chào, rất vui được gặp bạn\./);
+
+  assert.match(elements.get('translationProvider').innerHTML, /value="claude"/);
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, 'https://api.anthropic.com/v1/messages');
+    assert.equal(init.headers['x-api-key'], 'fake-popup-claude-key');
+    return { ok: true, json: async () => ({ content: [{ type: 'text', text: 'Xin chào từ Claude.' }] }) };
+  });
+  elements.get('translationProvider').value = 'claude';
+  let finishProviderSave;
+  const providerResponse = new Promise((resolve) => { finishProviderSave = resolve; });
+  beforeSave = () => providerResponse;
+  const selectingClaude = elements.get('translationProvider').handlers.change();
+  assert.equal(elements.get('aiApiKey').value, '');
+  assert.equal(elements.get('aiModel').value, 'claude-haiku-5-5');
+  elements.get('aiApiKey').value = 'fake-popup-claude-key';
+  finishProviderSave();
+  await selectingClaude;
+  assert.equal(elements.get('aiApiKey').value, 'fake-popup-claude-key');
+
+  beforeSave = () => ({ ok: false, error: 'Không thể lưu cài đặt' });
+  await elements.get('testAiBtn').handlers.click();
+  assert.match(elements.get('aiTestStatus').textContent, /Không thể lưu cài đặt/);
+  beforeSave = undefined;
+  await elements.get('testAiBtn').handlers.click();
+  assert.match(elements.get('aiTestStatus').textContent, /Kết nối thành công/);
+  assert.deepEqual(responses.at(-1).settings.aiApiKeys, { claude: 'fake-popup-claude-key' });
+  elements.get('translationProvider').value = 'gemini';
+  await elements.get('translationProvider').handlers.change();
+  assert.equal(elements.get('aiApiKey').value, 'AIza-popup-test-key');
 });

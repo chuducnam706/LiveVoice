@@ -2,7 +2,7 @@
 
 > **Ngôn ngữ / Language:** [🇻🇳 Tiếng Việt](#tiếng-việt) · [🇬🇧 English](#english)
 
-Chrome Extension (Manifest V3) that captures live audio from **any browser tab** (YouTube, livestreams, online courses, podcasts, videos without subtitles), transcribes speech locally with **Moonshine / Whisper AI (WebGPU / WASM)**, translates with **Google Translate or Context-Aware AI (Gemini, Groq, OpenAI, OpenRouter, DeepSeek, Ollama)**, and speaks natural real-time dubbing with automatic volume ducking.
+Chrome Extension (Manifest V3) that captures live audio from **any browser tab** (YouTube, livestreams, online courses, podcasts, videos without subtitles), transcribes speech locally with **Moonshine / Whisper AI (WebGPU / WASM)**, translates with **Google Translate or Context-Aware AI (Gemini, Groq, OpenAI, Claude, OpenRouter, DeepSeek, Ollama)**, and speaks natural real-time dubbing with automatic volume ducking.
 
 ---
 
@@ -15,10 +15,10 @@ Toàn bộ luồng dịch trực tiếp đi qua **4 bước theo thời gian th�
 
 1. **Thu âm thanh tab & tách câu thông minh (`tabCapture` + `AudioWorklet` + VAD):**
    Bắt trực tiếp âm thanh từ tab đang mở, tự động cân bằng âm lượng (AGC) và cắt đoạn giọng nói theo nhịp nghỉ tự nhiên (kể cả khi có nhạc nền).
-2. **Nhận diện giọng nói ngay trên máy (Local STT — miễn phí 100%):**
+2. **Nhận diện giọng nói ngay trên máy (Local STT — chạy trên máy, không mất phí API):**
    Dùng **Moonshine** (cho tiếng Anh — nhanh gấp nhiều lần) hoặc **Whisper** (cho đa ngôn ngữ: Nhật, Trung, Hàn, Pháp, Đức, Tây Ban Nha, Nga, Thái, Indonesia) chạy hoàn toàn trên máy qua **WebGPU** (tự lùi về **WASM** nếu máy không hỗ trợ).
 3. **Dịch thuật theo ngữ cảnh (Google Translate hoặc AI LLM):**
-   - **Mặc định:** Dùng **Google Translate** (miễn phí 100%, không cần API key), dự phòng Chrome Built-in Translator và MyMemory.
+   - **Mặc định:** Dùng **Google Translate** (không cần API key, dịch vụ có thể giới hạn lượt gọi), dự phòng Chrome Built-in Translator và MyMemory.
    - **Nâng cao (AI theo ngữ cảnh):** Khi bạn chọn nhà cung cấp AI và nhập API key (hoặc nối Ollama cục bộ), LiveVoice tự động gửi kèm **tiêu đề tab/video** + **5 câu hội thoại gần nhất** để:
      - Dịch thoát ý, tự nhiên theo văn nói, giữ đúng chủ đề và đại từ xưng hô.
      - Tự sửa nhẹ các lỗi nghe nhầm từ đồng âm hoặc tên riêng của bộ nhận diện giọng nói.
@@ -63,13 +63,18 @@ Mở Popup **LiveVoice** → tìm mục **Động cơ dịch (AI theo ngữ cả
 
 | Động cơ dịch | Model mặc định | Cần API Key? | Phù hợp cho |
 | :--- | :--- | :---: | :--- |
-| **Google Translate** | *(mặc định)* | Không | Dùng ngay miễn phí 100%, không cần cấu hình |
-| **Google Gemini AI** | `gemini-3.5-flash-lite` | Có *(có Free Tier)* | Dịch tiếng Việt rất tự nhiên, sát nghĩa, có gói miễn phí |
-| **Groq AI** | `llama-3.3-70b-versatile` *(hoặc `llama-3.1-8b-instant`)* | Có *(có Free Tier)* | Phản hồi siêu nhanh; `llama-3.1-8b-instant` có hạn mức ngày lớn (~2,5–3,5h/ngày) |
-| **OpenAI** | `gpt-4.1-nano` | Có *(trả phí)* | Ổn định, chi phí rất thấp (~$0.02–$0.05/giờ) |
-| **Custom OpenAI-Compatible** | `qwen2.5:7b` *(hoặc `gemma3:4b`)* | Tùy chọn | Dùng cho **OpenRouter, DeepSeek**, hoặc **Ollama / LM Studio** chạy cục bộ 24/24 |
+| **Google Translate** | *(mặc định)* | Không | Dùng không cần API key, có thể bị giới hạn lượt gọi |
+| **Google Gemini AI** | `gemini-3.5-flash-lite` | Có | Có quota miễn phí cho model và dự án đủ điều kiện, có gói trả phí |
+| **Groq AI** | `openai/gpt-oss-120b` | Có | Có quota miễn phí, có gói trả phí, hạn mức tùy tài khoản |
+| **OpenAI** | `gpt-6-luna` | Có *(trả phí)* | Model dịch văn bản có ngữ cảnh, cần dự án API có quyền truy cập |
+| **Claude (Anthropic)** | `claude-haiku-5-5` | Có *(trả phí)* | Dịch có ngữ cảnh qua Claude Messages API |
+| **Custom OpenAI-Compatible** | `qwen2.5:7b` *(hoặc `gemma3:4b`)* | Tùy chọn | Chi phí theo nhà cung cấp, hoặc dùng tài nguyên máy với **Ollama / LM Studio** |
 
-#### Cách 1: Lấy API Key miễn phí — Google Gemini
+Các nhãn trên mô tả chính sách dịch vụ. LiveVoice chưa đọc được gói thanh toán hoặc số dư của tài khoản. Tạo API key không tự cấp quota hay credit. Xem chính sách hiện hành của [Gemini](https://ai.google.dev/gemini-api/docs/pricing), [Groq](https://console.groq.com/docs/rate-limits), [OpenAI](https://platform.openai.com/pricing) và [Claude](https://platform.claude.com/docs/en/about-claude/pricing).
+
+Để dùng Claude, tạo API key trong [Claude Console](https://platform.claude.com), chọn **Claude (Anthropic · trả phí)** trong LiveVoice, dán key rồi bấm **Kiểm tra kết nối**. Model mặc định là `claude-haiku-5-5`, bạn có thể nhập model Claude khác mà tài khoản có quyền sử dụng. API key được lưu riêng trên máy. Cần credit API và tài khoản cho phép gọi API từ trình duyệt.
+
+#### Cách 1: Google Gemini — quota miễn phí hoặc gói trả phí
 1. Truy cập https://aistudio.google.com/apikey và đăng nhập bằng Gmail.
 2. Bấm **Create API key** → tạo khóa mới.
 3. Copy chuỗi ở cột **API key** bắt đầu bằng **`AIza...`** *(dài ~39 ký tự)*.
@@ -77,18 +82,18 @@ Mở Popup **LiveVoice** → tìm mục **Động cơ dịch (AI theo ngữ cả
 4. Trong LiveVoice: chọn **Google Gemini AI** → dán key vào ô **API Key** → bấm **Kiểm tra kết nối**.
    *(Nếu tài khoản/khu vực báo lỗi 404 với model mặc định, có thể đổi ô **Model AI** sang `gemini-2.5-flash-lite`.)*
 
-#### Cách 2: Lấy API Key miễn phí — Groq AI (siêu nhanh, lâu hết lượt)
+#### Cách 2: Groq AI — quota miễn phí hoặc gói trả phí
 1. Truy cập https://console.groq.com/keys và đăng nhập bằng Google/GitHub.
 2. Bấm **Create API Key** → đặt tên (ví dụ `LiveVoice`) → **Submit**.
 3. Copy ngay chuỗi bắt đầu bằng **`gsk_...`** *(chỉ hiển thị 1 lần)*.
 4. Trong LiveVoice: chọn **Groq AI** → dán key vào ô **API Key**.
-   - Giữ `llama-3.3-70b-versatile` để dịch mượt nhất (~30–45 phút/ngày).
-   - Hoặc đổi sang `llama-3.1-8b-instant` để dịch lâu nhất (~2,5–3,5 tiếng/ngày).
+   - Giữ `openai/gpt-oss-120b` để bắt đầu dịch theo ngữ cảnh.
+   - Có thể thử `openai/gpt-oss-20b` và đối chiếu chất lượng, độ trễ. Kiểm tra hạn mức trong Groq Console.
 5. Bấm **Kiểm tra kết nối** (khi thành công, LiveVoice tự động lưu cấu hình).
 
-> **Mẹo cộng dồn miễn phí:** Bạn có thể nhập sẵn key cho cả **Gemini** và **Groq** — LiveVoice lưu key tách biệt cho từng hãng. Hết lượt bên này chỉ cần đổi dropdown sang hãng kia.
+> **Đổi nhà cung cấp:** Bạn có thể nhập sẵn key cho cả **Gemini** và **Groq** — LiveVoice lưu key tách biệt cho từng hãng. Hết lượt bên này chỉ cần đổi dropdown sang hãng kia.
 
-#### Cách 3: Dịch AI 24/24 miễn phí không giới hạn bằng Ollama (chạy trên máy)
+#### Cách 3: Ollama — chạy cục bộ, dùng tài nguyên máy
 1. Cài **Ollama** tại https://ollama.com/download (hoặc `brew install --cask ollama` trên macOS).
 2. Tải 1 model nhẹ có tiếng Việt tốt:
    ```bash
@@ -143,9 +148,9 @@ Mở Popup **LiveVoice** → tìm mục **Động cơ dịch (AI theo ngữ cả
 | Triệu chứng / Lỗi | Nguyên nhân & Cách khắc phục |
 | :--- | :--- |
 | `API key not valid (400)` trên Gemini | Bạn đang dán nhầm **Project ID** (`gen-lang-client-...`). Hãy copy đúng mã **API key** bắt đầu bằng `AIza...`. |
-| `Không tìm thấy Model (404)` | Tên model chưa hỗ trợ trên tài khoản/khu vực của bạn. Thử đổi sang `gemini-2.5-flash-lite` (Gemini) hoặc `llama-3.1-8b-instant` (Groq). |
+| `Không tìm thấy Model (404)` | Tên model chưa hỗ trợ trên tài khoản/khu vực của bạn. Thử đổi sang `gemini-2.5-flash-lite` (Gemini) hoặc `openai/gpt-oss-120b` (Groq). |
 | Lỗi `403` khi kết nối Ollama | Chưa mở `OLLAMA_ORIGINS="chrome-extension://*"` hoặc chưa khởi động lại app Ollama sau khi đặt biến môi trường. |
-| `Vượt giới hạn gọi AI (429)` | Đạt giới hạn phút/ngày của Free Tier. App đã tự dự phòng Google Translate; bạn có thể chờ reset hoặc đổi sang hãng khác. |
+| `Vượt giới hạn gọi AI (429)` | Có thể chạm tốc độ gọi, hết credit hoặc hạn mức chi tiêu. Kiểm tra thông báo và trang Billing/Limits của nhà cung cấp. |
 | Không thu âm thanh ở tab hệ thống | Chrome chặn `tabCapture` trên `chrome://`, `chrome-extension://`, Chrome Web Store. Hãy chuyển sang tab YouTube / trang video thông thường. |
 
 ---
@@ -160,7 +165,7 @@ LiveVoice runs a **4-stage real-time pipeline** directly inside Chrome:
 
 1. **Tab Audio Capture & Adaptive VAD (`tabCapture` + `AudioWorklet`):**
    Captures audio from the active tab, normalizes quiet volumes via Automatic Gain Control (AGC), and slices speech at natural pauses or vocal energy dips (even over background music).
-2. **On-Device Speech-to-Text (100% Free Local STT):**
+2. **On-Device Speech-to-Text (Local STT without API charges):**
    Uses **Moonshine** (for fast English recognition) or **Whisper** (for Japanese, Chinese, Korean, French, German, Spanish, Russian, Thai, Indonesian) running locally via **WebGPU** with automatic **WASM** fallback.
 3. **Context-Aware Translation (Google Translate or AI LLM):**
    - **Default:** Zero-config **Google Translate** (free, no API key), with Chrome Built-in Translator and MyMemory fallbacks.
@@ -208,13 +213,18 @@ Open the **LiveVoice** popup and expand **Động cơ dịch (AI theo ngữ cả
 
 | Provider | Default Model | API Key Required? | Best For |
 | :--- | :--- | :---: | :--- |
-| **Google Translate** | *(built-in)* | No | Instant 100% free use with zero configuration |
-| **Google Gemini AI** | `gemini-3.5-flash-lite` | Yes *(Free Tier available)* | Natural, context-aware Vietnamese & multilingual dubbing |
-| **Groq AI** | `llama-3.3-70b-versatile` *(or `llama-3.1-8b-instant`)* | Yes *(Free Tier available)* | Ultra-low latency; `llama-3.1-8b-instant` offers high daily free quota (~2.5–3.5 hrs/day) |
-| **OpenAI** | `gpt-4.1-nano` | Yes *(paid)* | Reliable, ultra-low cost (~$0.02–$0.05/hour) |
-| **Custom OpenAI-Compatible** | `qwen2.5:7b` *(or `gemma3:4b`)* | Optional | **OpenRouter, DeepSeek**, or unlimited 24/7 local **Ollama / LM Studio** |
+| **Google Translate** | *(built-in)* | No | No API key required. Service request limits may apply. |
+| **Google Gemini AI** | `gemini-3.5-flash-lite` | Yes | Free quota for eligible models and projects, with paid plans available |
+| **Groq AI** | `openai/gpt-oss-120b` | Yes | Limited free quota and paid plans, with account-specific limits |
+| **OpenAI** | `gpt-6-luna` | Yes *(paid)* | Context-aware text translation. Requires an API project with model access. |
+| **Claude (Anthropic)** | `claude-haiku-5-5` | Yes *(paid)* | Context-aware translation through the Claude Messages API |
+| **Custom OpenAI-Compatible** | `qwen2.5:7b` *(or `gemma3:4b`)* | Optional | **OpenRouter, DeepSeek**, or local **Ollama / LM Studio** using your hardware |
 
-#### Option A: Free Google Gemini API Key
+Provider labels describe service policies. LiveVoice does not retrieve your account billing plan or credit balance. Creating an API key does not grant quota or credits automatically. Check current policies for [Gemini](https://ai.google.dev/gemini-api/docs/pricing), [Groq](https://console.groq.com/docs/rate-limits), [OpenAI](https://platform.openai.com/pricing), and [Claude](https://platform.claude.com/docs/en/about-claude/pricing).
+
+For Claude, create an API key in the [Claude Console](https://platform.claude.com), select **Claude (Anthropic · trả phí)** in LiveVoice, paste the key, and click **Kiểm tra kết nối**. The default is `claude-haiku-5-5`. You can enter another Claude model available to your account. The key is stored separately on your device. API credits and an account that permits browser API requests are required.
+
+#### Option A: Google Gemini — free quota or paid API plans
 1. Go to https://aistudio.google.com/apikey and sign in with Google.
 2. Click **Create API key**.
 3. Copy the key string from the **API key** column starting with **`AIza...`** (~39 chars).
@@ -222,16 +232,16 @@ Open the **LiveVoice** popup and expand **Động cơ dịch (AI theo ngữ cả
 4. In LiveVoice, select **Google Gemini AI**, paste your `AIza...` key, and click **Kiểm tra kết nối** *(Test Connection)*.
    *(If your account/region returns HTTP 404 for the default model, switch **Model AI** to `gemini-2.5-flash-lite`.)*
 
-#### Option B: Free Groq API Key (Ultra-Fast, Generous Daily Quota)
+#### Option B: Groq — free quota or paid API plans
 1. Go to https://console.groq.com/keys and sign in with Google or GitHub.
 2. Click **Create API Key**, give it a name (e.g., `LiveVoice`), and submit.
 3. Copy the **`gsk_...`** key immediately *(shown once)*.
 4. In LiveVoice, select **Groq AI** and paste your key:
-   - Keep `llama-3.3-70b-versatile` for top translation quality (~30–45 min/day free).
-   - Switch to `llama-3.1-8b-instant` for maximum free duration (~2.5–3.5 hrs/day free).
+   - Start with `openai/gpt-oss-120b` for context-aware translation.
+   - You can compare `openai/gpt-oss-20b` for quality and latency. Check account limits in Groq Console.
 5. Click **Kiểm tra kết nối** *(Test Connection)* — a successful test automatically saves the configuration.
 
-#### Option C: Unlimited 24/7 Local AI with Ollama (No API Key)
+#### Option C: Local Ollama using your hardware
 1. Install **Ollama** from https://ollama.com/download (or `brew install --cask ollama` on macOS).
 2. Pull a fast multilingual model:
    ```bash
@@ -284,9 +294,9 @@ Open the **LiveVoice** popup and expand **Động cơ dịch (AI theo ngữ cả
 | Issue / Error | Cause & Fix |
 | :--- | :--- |
 | `API key not valid (400)` on Gemini | Pasted a Google Cloud **Project ID** (`gen-lang-client-...`) instead of the actual **API key** (`AIza...`). |
-| `Model / Endpoint not found (404)` | The entered model ID is unavailable for your account/region. Try `gemini-2.5-flash-lite` (Gemini) or `llama-3.1-8b-instant` (Groq). |
+| `Model / Endpoint not found (404)` | The entered model ID is unavailable for your account/region. Try `gemini-2.5-flash-lite` (Gemini) or `openai/gpt-oss-120b` (Groq). |
 | `403 Forbidden` with Ollama | `OLLAMA_ORIGINS` does not allow `chrome-extension://*`. Set the env var and restart Ollama. |
-| `Rate limit exceeded (429)` | Free tier minute/day quota reached. LiveVoice automatically falls back to Google Translate; wait for reset or switch providers. |
+| `Rate limit exceeded (429)` | May indicate request rate limits, exhausted credits, or spending limits. Review the error and the provider Billing/Limits page. |
 | Cannot capture system pages | Chrome restricts `tabCapture` on `chrome://`, `chrome-extension://`, and Chrome Web Store tabs. Switch to a regular video tab. |
 
 ---

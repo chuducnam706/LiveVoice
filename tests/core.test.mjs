@@ -457,3 +457,11 @@ test('TtsPlayer prefetches upcoming audio and lowers original audio only when pl
   fetches[3].ready();
   assert.deepEqual(notifications, ['start', 'end']);
 });
+
+test('overlapping Chinese, Japanese and long English transcripts retain only the new speech', () => {
+  assert.equal(deduplicateOverlap('我们讨论这个问题。', '这个问题，明天再说。'), '明天再说。');
+  assert.equal(deduplicateOverlap('今日は晴れです。', '晴れです。でも寒い。'), 'でも寒い。');
+  assert.equal(deduplicateOverlap('答案是不', '不要这样。'), '不要这样。');
+  const clause = 'we still have to go back to the old house';
+  assert.equal(deduplicateOverlap('I think ' + clause, clause + ' tomorrow.'), 'tomorrow.');
+});

@@ -15,6 +15,196 @@ import {
 } from '../src/lib/ai-translator.js';
 import { LiveTranslator } from '../src/lib/translator.js';
 
+test('slow AI requests are limited and timeout triggers a temporary fallback', async () => {
+  let now = 1000;
+  let aiCalls = 0;
+  const pending = [];
+  const translator = new LiveTranslator(async (url) => {
+    if (url.includes('clients5.google.com')) return { ok: true, json: async () => ['Dịch dự phòng'] };
+    aiCalls++;
+    return new Promise((resolve, reject) => pending.push({ resolve, reject }));
+  }, { now: () => now });
+  translator.configure({ translationProvider: 'custom', aiBaseUrl: 'https://example.com/v1', aiApiKeys: { custom: 'test-key' }, aiModels: { custom: 'test-model' } });
+
+  const first = translator.translate('First', 'en', 'vi');
+  const second = translator.translate('Second', 'en', 'vi');
+  const busy = await translator.translate('Third', 'en', 'vi');
+  assert.equal(aiCalls, 2);
+  assert.equal(busy.engine, 'Google Translate');
+  pending[0].reject(Object.assign(new Error('timeout'), { name: 'TimeoutError' }));
+  assert.equal((await first).engine, 'Google Translate');
+  await translator.translate('Fourth', 'en', 'vi');
+  assert.equal(aiCalls, 2, 'timeout should temporarily stop new paid AI calls');
+  pending[1].resolve({ ok: true, json: async () => ({ choices: [{ message: { content: 'Hai' } }] }) });
+  await second;
+  now += 30_001;
+  const retry = translator.translate('Fifth', 'en', 'vi');
+  assert.equal(aiCalls, 3);
+  pending[2].resolve({ ok: true, json: async () => ({ choices: [{ message: { content: 'Năm' } }] }) });
+  assert.equal((await retry).engine, 'Custom AI');
+});
+
+test('Groq migrates retired Llama models and sends supported GPT-OSS parameters', async () => {
+  for (const [oldModel, newModel] of [
+    ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b'],
+    ['llama-3.1-8b-instant', 'openai/gpt-oss-20b'],
+  ]) {
+    const original = { translationProvider: 'groq', aiApiKeys: { groq: 'fake-groq-key' }, aiModels: { groq: oldModel } };
+    const config = resolveTranslationConfig(original);
+    assert.equal(config.model, newModel);
+    assert.equal(original.aiModels.groq, oldModel);
+    let request;
+    const translator = new LiveTranslator(async (url, init) => {
+      request = { url, body: JSON.parse(init.body), headers: init.headers };
+      return { ok: true, json: async () => ({ choices: [{ message: { content: 'Xin chào.' } }] }) };
+    });
+    const result = await translator.testConnection(original);
+    assert.equal(result.ok, true);
+    assert.equal(request.url, 'https://api.groq.com/openai/v1/chat/completions');
+    assert.equal(request.body.model, newModel);
+    assert.equal(request.body.reasoning_effort, 'low');
+    assert.equal(request.body.include_reasoning, false);
+    assert.equal(request.body.max_completion_tokens, 1024);
+    assert.equal(request.body.max_tokens, undefined);
+    assert.equal(request.body.reasoning_format, undefined);
+    assert.equal(request.headers.Authorization, 'Bearer fake-groq-key');
+  }
+  const custom = resolveTranslationConfig({ translationProvider: 'custom', aiModels: { custom: 'llama-3.3-70b-versatile' } });
+  assert.equal(custom.model, 'llama-3.3-70b-versatile');
+});
+
+test('Claude saves isolated settings and connection check uses the Messages API', async () => {
+  let captured;
+  const translator = new LiveTranslator(async (url, init) => {
+    captured = { url, init, body: JSON.parse(init.body) };
+    return {
+      ok: true,
+      json: async () => ({
+        content: [
+          { type: 'thinking', thinking: 'Internal text to exclude' },
+          { type: 'text', text: 'Xin chào,' },
+          { type: 'text', text: 'rất vui được gặp bạn.' },
+        ],
+        stop_reason: 'end_turn',
+      }),
+    };
+  });
+  const oldSettings = { aiApiKeys: { openai: 'old-openai-key' }, aiModels: { openai: 'gpt-6-luna' } };
+  const settings = mergeSettings(oldSettings, {
+    translationProvider: 'claude',
+    aiApiKeys: { claude: 'fake-claude-key' },
+  });
+  const result = await translator.testConnection(settings);
+  assert.equal(result.engine, 'Claude');
+  assert.equal(result.translated, 'Xin chào, rất vui được gặp bạn.');
+  assert.equal(captured.url, 'https://api.anthropic.com/v1/messages');
+  assert.equal(captured.init.headers['x-api-key'], 'fake-claude-key');
+  assert.equal(captured.init.headers['anthropic-version'], '2026-10-21');
+  assert.equal(captured.init.headers['anthropic-dangerous-direct-browser-access'], 'true');
+  assert.equal(captured.body.model, 'claude-haiku-5-5');
+  assert.ok(captured.body.system.includes('Tiếng Việt'));
+  assert.equal(captured.body.messages[0].role, 'user');
+  assert.equal(captured.body.output_config.effort, 'low');
+  assert.deepEqual(captured.body.thinking, { type: 'disabled' });
+  assert.equal(captured.body.temperature, undefined);
+  assert.equal(captured.init.signal.aborted, false);
+  assert.equal(settings.aiApiKeys.openai, 'old-openai-key');
+  assert.equal(oldSettings.aiApiKeys.claude, undefined);
+  const missingKey = await translator.testConnection({ translationProvider: 'claude' });
+  assert.equal(missingKey.ok, false);
+  assert.match(missingKey.error, /API key/);
+});
+
+test('Claude connection check sends a compatible request for Haiku 4.5', async () => {
+  const translator = new LiveTranslator(async (_url, init) => {
+    const body = JSON.parse(init.body);
+    assert.equal(body.model, 'claude-haiku-4-5');
+    if ('output_config' in body) {
+      return { ok: false, status: 400, json: async () => ({ error: { message: 'Model does not support effort' } }) };
+    }
+    return { ok: true, json: async () => ({ content: [{ type: 'text', text: 'Xin chào.' }] }) };
+  });
+  const result = await translator.testConnection({
+    translationProvider: 'claude',
+    aiApiKeys: { claude: 'fake-claude-key' },
+    aiModels: { claude: 'claude-haiku-4-5' },
+  });
+  assert.equal(result.ok, true, result.error);
+});
+
+test('Claude connection check distinguishes billing and browser restrictions', async () => {
+  for (const [status, error, expected] of [
+    [402, { type: 'billing_error' }, /kiểm tra credit/i],
+    [400, { message: 'Your credit balance is too low to access the Anthropic API' }, /kiểm tra credit/i],
+    [401, { message: 'CORS requests are not allowed for this Organization' }, /chặn yêu cầu API từ trình duyệt/i],
+    [401, { message: 'Invalid API key' }, /API key không hợp lệ/i],
+  ]) {
+    const translator = new LiveTranslator(async () => ({ ok: false, status, json: async () => ({ error }) }));
+    const result = await translator.testConnection({ translationProvider: 'claude', aiApiKeys: { claude: 'fake-claude-key' } });
+    assert.equal(result.ok, false);
+    assert.match(result.error, expected);
+  }
+});
+
+test('Claude failures use Google fallback and never expose credentials', async () => {
+  const settings = { translationProvider: 'claude', aiApiKeys: { claude: 'fake-claude-key' } };
+  let claudeCalls = 0;
+  const translator = new LiveTranslator(async (url) => {
+    if (url.includes('api.anthropic.com')) {
+      claudeCalls++;
+      return { ok: false, status: 401, json: async () => ({ error: { message: 'bad fake-claude-key' } }) };
+    }
+    return { ok: true, json: async () => ['Xin chào.'] };
+  });
+  translator.configure(settings);
+  const result = await translator.translate('Hello.', 'en', 'vi');
+  assert.equal(result.engine, 'Google Translate');
+  assert.equal(result.translated, 'Xin chào.');
+  assert.match(result.fallbackReason, /401/);
+  assert.ok(!result.fallbackReason.includes('fake-claude-key'));
+  await translator.translate('Hello again.', 'en', 'vi');
+  assert.equal(claudeCalls, 1);
+});
+
+test('Claude passes video context, rejects incomplete output and sanitizes provider errors', async () => {
+  const config = resolveTranslationConfig({
+    translationProvider: 'claude',
+    aiApiKeys: { claude: 'fake-claude-key' },
+    aiModels: { claude: 'claude-sonnet-5-5' },
+  });
+  let request;
+  const translated = await translateWithAi({
+    text: 'That sounds good.',
+    config,
+    context: { title: 'A cooking video', history: [{ original: 'Add salt.', translated: 'Thêm muối.' }] },
+    fetchImpl: async (_url, init) => {
+      request = JSON.parse(init.body);
+      return { ok: true, json: async () => ({ content: [{ type: 'text', text: 'Nghe ổn đấy.' }] }) };
+    },
+  });
+  assert.equal(translated, 'Nghe ổn đấy.');
+  assert.equal(request.model, 'claude-sonnet-5-5');
+  assert.match(request.messages[0].content, /A cooking video/);
+  assert.match(request.messages[0].content, /Thêm muối/);
+
+  for (const response of [
+    { content: [], stop_reason: 'end_turn' },
+    { content: [{ type: 'text', text: 'An incomplete translation' }], stop_reason: 'max_tokens' },
+    { content: [{ type: 'text', text: 'Refusal text' }], stop_reason: 'refusal' },
+  ]) {
+    await assert.rejects(() => translateWithAi({
+      text: 'Hello.', config,
+      fetchImpl: async () => ({ ok: true, json: async () => response }),
+    }), /Claude/);
+  }
+  for (const status of [400, 401, 404, 429, 529]) {
+    await assert.rejects(() => translateWithAi({
+      text: 'Hello.', config,
+      fetchImpl: async () => ({ ok: false, status, json: async () => ({ error: { message: 'Error fake-claude-key' } }) }),
+    }), (error) => error.status === status && !error.message.includes('fake-claude-key'));
+  }
+});
+
 test('mergeSettings preserves keys across providers without mutating inputs', () => {
   const base = {
     ...DEFAULT_SETTINGS,
@@ -266,23 +456,33 @@ test('LiveTranslator uses AI with rolling context, resets context per video, and
 });
 
 test('LiveTranslator testConnection verifies provider credentials and returns latency', async () => {
-  const mockFetch = async () => ({
-    ok: true,
-    json: async () => ({
-      choices: [{ message: { content: 'Xin chào, rất vui được gặp bạn.' } }],
-    }),
-  });
+  let request;
+  const mockFetch = async (url, init) => {
+    request = { url, body: JSON.parse(init.body) };
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: 'Xin chào, rất vui được gặp bạn.' } }],
+      }),
+    };
+  };
 
   const translator = new LiveTranslator(mockFetch);
   const okResult = await translator.testConnection({
     ...DEFAULT_SETTINGS,
     translationProvider: 'openai',
     aiApiKeys: { openai: 'sk-test-123' },
+    aiModels: { openai: 'gpt-4.1-nano' },
   });
   assert.equal(okResult.ok, true);
   assert.equal(okResult.translated, 'Xin chào, rất vui được gặp bạn.');
   assert.equal(okResult.engine, 'OpenAI');
   assert.equal(typeof okResult.latencyMs, 'number');
+  assert.equal(request.url, 'https://api.openai.com/v1/chat/completions');
+  assert.equal(request.body.model, 'gpt-6-luna');
+  assert.equal(request.body.reasoning_effort, 'none');
+  assert.equal(request.body.max_completion_tokens, 256);
+  assert.equal('max_tokens' in request.body, false);
 
   const missingKey = await translator.testConnection({
     ...DEFAULT_SETTINGS,
@@ -291,4 +491,31 @@ test('LiveTranslator testConnection verifies provider credentials and returns la
   });
   assert.equal(missingKey.ok, false);
   assert.match(missingKey.error, /API key/i);
+});
+
+test('connection check distinguishes OpenAI credits and spending limits from request limits', async () => {
+  const settings = {
+    translationProvider: 'openai',
+    aiApiKeys: { openai: 'fake-test-key' },
+  };
+  const cases = [
+    [{ code: 'credit_balance_exhausted', type: 'insufficient_quota' }, /hết credit/i],
+    [{ code: 'project_spend_limit_exceeded', type: 'insufficient_quota' }, /chi tiêu của dự án/i],
+    [{ code: 'api_key_spend_limit_exceeded', type: 'insufficient_quota' }, /chi tiêu của API key/i],
+    [{ type: 'insufficient_quota' }, /Billing.*Limits/],
+    [{ code: 'rate_limit_exceeded' }, /tốc độ gọi/i],
+    [{}, /chưa rõ loại giới hạn/i],
+  ];
+
+  for (const [error, expectedMessage] of cases) {
+    const translator = new LiveTranslator(async () => ({
+      ok: false,
+      status: 429,
+      json: async () => ({ error: { ...error, message: 'Provider detail with fake-test-key' } }),
+    }));
+    const result = await translator.testConnection(settings);
+    assert.equal(result.ok, false);
+    assert.match(result.error, expectedMessage);
+    assert.ok(!result.error.includes('fake-test-key'));
+  }
 });

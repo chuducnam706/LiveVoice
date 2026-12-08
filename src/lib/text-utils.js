@@ -101,7 +101,23 @@ export function matchTranscriptOverlap(prevText, nextText) {
     return { text: '', joinsPrevious: false };
   }
 
-  const maxOverlap = Math.min(8, prevWords.length, nextWords.length);
+  // Chinese and Japanese speech often has no spaces between words.
+  // Compare the boundary only when the worker reports overlapping audio.
+  const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+  if (cjk.test(prevText) && cjk.test(unchanged.text)) {
+    const split = (value) => [...value.matchAll(/[\p{L}\p{M}\p{N}]/gu)];
+    const prev = split(prevText);
+    const next = split(unchanged.text);
+    for (let n = Math.min(40, prev.length, next.length); n >= 3; n--) {
+      const prefix = next.slice(0, n);
+      if (!prefix.every((m, i) => m[0] === prev[prev.length - n + i][0])) continue;
+      if (!prefix.every((m) => cjk.test(m[0]))) continue;
+      return { text: next[n] ? unchanged.text.slice(prefix.at(-1).index + prefix.at(-1)[0].length)
+        .replace(/^[\s，、。！？,.!?]+/u, '') : '', joinsPrevious: false };
+    }
+  }
+
+  const maxOverlap = Math.min(prevWords.length, nextWords.length);
   for (let overlap = maxOverlap; overlap >= 1; overlap--) {
     const shared = nextWords.slice(0, overlap).map(norm);
     if (overlap === 1 && (shared[0].length < 4 || nextWords.length === 1)) continue;

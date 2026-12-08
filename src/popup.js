@@ -125,14 +125,16 @@ function renderAiPanelForProvider(providerId) {
   el.aiBaseUrl.value = currentSettings.aiBaseUrl || TRANSLATION_PROVIDERS.custom.defaultBaseUrl;
 }
 
-function renderSettings(settings) {
+function renderSettings(settings, { preserveAiInputs = false } = {}) {
   currentSettings = mergeSettings(DEFAULT_SETTINGS, settings);
 
   el.sourceLang.value = currentSettings.sourceLang;
   el.targetLang.value = currentSettings.targetLang;
   el.whisperModel.value = currentSettings.whisperModel;
-  el.translationProvider.value = currentSettings.translationProvider;
-  renderAiPanelForProvider(currentSettings.translationProvider);
+  if (!preserveAiInputs) {
+    el.translationProvider.value = currentSettings.translationProvider;
+    renderAiPanelForProvider(currentSettings.translationProvider);
+  }
   el.ttsEnabled.checked = Boolean(currentSettings.ttsEnabled);
   el.ttsControls.classList.toggle('disabled', !currentSettings.ttsEnabled);
   el.ttsProvider.value = currentSettings.ttsProvider;
@@ -203,15 +205,20 @@ function renderState(state) {
   }
 }
 
-async function savePartialSettings(partial) {
-  const res = await chrome.runtime.sendMessage({
-    type: 'SAVE_SETTINGS',
-    tabId: popupTabId,
-    settings: partial,
-  });
-  if (res?.ok === false) showLocalError(res.error);
-  if (res?.settings) {
-    renderSettings(res.settings);
+async function savePartialSettings(partial, options) {
+  try {
+    const res = await chrome.runtime.sendMessage({
+      type: 'SAVE_SETTINGS',
+      tabId: popupTabId,
+      settings: partial,
+    });
+    if (!res?.ok) throw new Error(res?.error || 'Không thể lưu cài đặt');
+    if (res.settings) renderSettings(res.settings, options);
+    return '';
+  } catch (err) {
+    const message = err?.message || 'Không thể lưu cài đặt';
+    showLocalError(message);
+    return message;
   }
 }
 
@@ -358,7 +365,11 @@ async function handleSaveAiConfig() {
     await requestCustomHostPermissionIfNeeded('custom', built.baseUrl);
   }
 
-  await savePartialSettings(built.partial);
+  const saveError = await savePartialSettings(built.partial);
+  if (saveError) {
+    setAiStatus(saveError, 'err');
+    return false;
+  }
 
   if (built.spec?.requiresKey && !built.apiKey) {
     setAiStatus(`Đã lưu, nhưng bạn cần nhập API key để bật ${built.spec.engineName}.`, 'info');
@@ -386,13 +397,18 @@ async function handleTestAiConnection() {
 
   el.testAiBtn.disabled = true;
   el.saveAiBtn.disabled = true;
+  el.translationProvider.disabled = true;
   setAiStatus(`Đang kiểm tra kết nối ${built.spec?.engineName || 'AI'}...`, 'info');
 
   try {
     const candidateSettings = mergeSettings(currentSettings, built.partial);
     const result = await translatorWarmup.testConnection(candidateSettings);
     if (result.ok) {
-      await savePartialSettings(built.partial);
+      const saveError = await savePartialSettings(built.partial);
+      if (saveError) {
+        setAiStatus(`Kết nối thành công, lưu cấu hình thất bại. ${saveError}`, 'err');
+        return;
+      }
       setAiStatus(
         `Kết nối thành công (${result.latencyMs}ms): "${result.translated}"`,
         'ok'
@@ -405,6 +421,7 @@ async function handleTestAiConnection() {
   } finally {
     el.testAiBtn.disabled = false;
     el.saveAiBtn.disabled = false;
+    el.translationProvider.disabled = false;
   }
 }
 
@@ -428,7 +445,13 @@ function bindEvents() {
     const spec = TRANSLATION_PROVIDERS[nextProvider] || TRANSLATION_PROVIDERS.google;
     setAiStatus('');
     renderAiPanelForProvider(spec.id);
-    await savePartialSettings({ translationProvider: spec.id });
+    // Changing the provider saves only the selection. Keep any credentials typed while the save was pending.
+    const saveError = await savePartialSettings({ translationProvider: spec.id }, { preserveAiInputs: true });
+    if (el.translationProvider.value !== spec.id) return;
+    if (saveError) {
+      setAiStatus(saveError, 'err');
+      return;
+    }
 
     const hasKey = Boolean((currentSettings.aiApiKeys?.[spec.id] || '').trim());
     if (spec.id !== 'google' && spec.requiresKey && !hasKey) {

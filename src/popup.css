@@ -57,8 +57,8 @@ body {
 }
 
 .logo-dot.listening {
-  background: var(--success);
-  box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.26);
+  background: var(--danger);
+  box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.26);
 }
 
 .logo-dot.loading {

@@ -15,6 +15,8 @@ const MYMEMORY_TIMEOUT_MS = 1500;
 const MAX_CONTEXT_TURNS = 5;
 const PERMANENT_ERROR_COOLDOWN_MS = 30_000;
 const RATE_LIMIT_COOLDOWN_MS = 8_000;
+const TIMEOUT_COOLDOWN_MS = 30_000;
+const MAX_CONCURRENT_AI_REQUESTS = 2;
 const DISREGARD_IDIOM = /(^|[.!?]\s+|\band\s+)let\s+((?:[\p{L}\p{M}\p{N}'’-]+\s+){0,6}(?:security|safety|consequences|risks?|costs?|rules|objections|reputation))\s+be\s+damned\b/giu;
 
 function clarifyEnglishIdioms(text) {
@@ -262,7 +264,7 @@ export class LiveTranslator {
     // Tier 0: Context-aware AI provider (when user enabled & configured a key/local endpoint)
     if (this.aiConfig.isAiEnabled) {
       const now = this.now();
-      if (now >= this.aiCooldownUntil) {
+      if (now >= this.aiCooldownUntil && this.inFlightOriginals.size < MAX_CONCURRENT_AI_REQUESTS) {
         const snapshot = this._buildContextSnapshot();
         const requestId = ++this.nextRequestId;
         this.inFlightOriginals.set(requestId, clean);
@@ -278,7 +280,7 @@ export class LiveTranslator {
           });
           this.inFlightOriginals.delete(requestId);
           this.lastEngine = this.aiConfig.engineName;
-          this.lastAiError = '';
+          if (this.now() >= this.aiCooldownUntil) this.lastAiError = '';
           this._recordContextTurn(generation, clean, aiTranslated);
           return { translated: aiTranslated, engine: this.aiConfig.engineName };
         } catch (err) {
@@ -290,11 +292,13 @@ export class LiveTranslator {
             this.aiCooldownUntil = now + PERMANENT_ERROR_COOLDOWN_MS;
           } else if (err instanceof AiTranslationError && err.rateLimited) {
             this.aiCooldownUntil = now + RATE_LIMIT_COOLDOWN_MS;
+          } else if (err instanceof AiTranslationError && err.timedOut) {
+            this.aiCooldownUntil = this.now() + TIMEOUT_COOLDOWN_MS;
           }
           console.warn(`[LiveVoice] AI translation failed (${this.aiConfig.provider}), falling back:`, safeMsg);
         }
       } else {
-        fallbackReason = this.lastAiError || 'AI tạm nghỉ do lỗi cấu hình/key';
+        fallbackReason = this.lastAiError || 'AI đang bận, tạm dùng Google Translate.';
       }
     }
 

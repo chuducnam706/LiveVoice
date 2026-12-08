@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "LiveVoice — Dịch giọng nói trực tiếp",
   "version": "1.2.0",
-  "description": "Dịch trực tiếp âm thanh từ mọi tab Chrome theo thời gian thực và đọc lồng tiếng Việt miễn phí 100%, không cần phụ đề hay API key.",
+  "description": "Dịch âm thanh tab và đọc lồng tiếng Việt. Chọn Google Translate hoặc AI có API key, chi phí tùy dịch vụ.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -39,6 +39,7 @@
     "https://generativelanguage.googleapis.com/*",
     "https://api.groq.com/*",
     "https://api.openai.com/*",
+    "https://api.anthropic.com/*",
     "https://openrouter.ai/*",
     "https://api.deepseek.com/*",
     "http://localhost/*",
